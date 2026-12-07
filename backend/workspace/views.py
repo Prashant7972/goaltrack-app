@@ -1,0 +1,201 @@
+from datetime import timedelta
+from asgiref.sync import async_to_sync
+from channels.layers import get_channel_layer
+from django.db.models import Sum
+from django.utils import timezone
+from rest_framework import viewsets
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from organizations.models import Membership
+from .models import CalendarEvent, ChatGroup, Goal, Message, Task, TimeLog
+from .serializers import (
+    CalendarEventSerializer,
+    ChatGroupSerializer,
+    GoalSerializer,
+    MessageSerializer,
+    TaskSerializer,
+    TimeLogSerializer,
+)
+
+
+def parse_positive_int(value, field_name):
+    try:
+        parsed = int(value)
+        if parsed <= 0:
+            raise ValueError
+        return parsed
+    except (TypeError, ValueError):
+        raise ValidationError({field_name: f"Invalid {field_name} id."})
+
+
+class OrgScopedViewSet(viewsets.ModelViewSet):
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        user_orgs = Membership.objects.filter(user=self.request.user).values_list("organization_id", flat=True)
+        qs = self.queryset.filter(organization_id__in=user_orgs)
+        org_id = self.request.query_params.get("organization")
+        if org_id:
+            qs = qs.filter(organization_id=parse_positive_int(org_id, "organization"))
+        return qs
+
+    def _verify_org_membership(self, organization, require_write=False):
+        membership = Membership.objects.filter(organization=organization, user=self.request.user).first()
+        if not membership:
+            raise PermissionDenied("You are not a member of this organization.")
+        if require_write and membership.role == Membership.ROLE_VIEWER:
+            raise PermissionDenied("Viewers have read-only access in this organization.")
+        return membership
+
+    def perform_update(self, serializer):
+        self._verify_org_membership(serializer.instance.organization, require_write=True)
+        new_org = serializer.validated_data.get("organization")
+        if new_org and new_org != serializer.instance.organization:
+            self._verify_org_membership(new_org, require_write=True)
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        self._verify_org_membership(instance.organization, require_write=True)
+        instance.delete()
+
+
+class GoalViewSet(OrgScopedViewSet):
+    queryset = Goal.objects.all().order_by("-created_at")
+    serializer_class = GoalSerializer
+
+    def perform_create(self, serializer):
+        self._verify_org_membership(serializer.validated_data["organization"], require_write=True)
+        serializer.save(owner=self.request.user)
+
+
+class TaskViewSet(OrgScopedViewSet):
+    queryset = Task.objects.all().order_by("-created_at")
+    serializer_class = TaskSerializer
+
+    def perform_create(self, serializer):
+        self._verify_org_membership(serializer.validated_data["organization"], require_write=True)
+        serializer.save(created_by=self.request.user)
+
+
+class ChatGroupViewSet(OrgScopedViewSet):
+    queryset = ChatGroup.objects.all()
+    serializer_class = ChatGroupSerializer
+
+    def perform_create(self, serializer):
+        self._verify_org_membership(serializer.validated_data["organization"], require_write=True)
+        serializer.save(created_by=self.request.user)
+
+    def perform_destroy(self, instance):
+        membership = self._verify_org_membership(instance.organization, require_write=True)
+        if instance.created_by_id != self.request.user.id and membership.role != Membership.ROLE_ADMIN:
+            raise PermissionDenied("Only the group creator or an admin can delete this group.")
+        instance.delete()
+
+
+class MessageViewSet(OrgScopedViewSet):
+    queryset = Message.objects.select_related("sender").all()
+    serializer_class = MessageSerializer
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        group_id = self.request.query_params.get("group")
+        if group_id == "general":
+            qs = qs.filter(group__isnull=True)
+        elif group_id:
+            qs = qs.filter(group_id=parse_positive_int(group_id, "group"))
+        return qs
+
+    def perform_create(self, serializer):
+        self._verify_org_membership(serializer.validated_data["organization"], require_write=True)
+        serializer.save(sender=self.request.user)
+
+    def perform_update(self, serializer):
+        membership = self._verify_org_membership(serializer.instance.organization, require_write=True)
+        if serializer.instance.sender_id != self.request.user.id and membership.role != Membership.ROLE_ADMIN:
+            raise PermissionDenied("You can only edit your own messages.")
+        super().perform_update(serializer)
+
+    def perform_destroy(self, instance):
+        membership = self._verify_org_membership(instance.organization, require_write=True)
+        if instance.sender_id != self.request.user.id and membership.role != Membership.ROLE_ADMIN:
+            raise PermissionDenied("You can only delete your own messages.")
+        org_id = instance.organization_id
+        group_id = instance.group_id
+        msg_id = instance.id
+        instance.delete()
+        channel_layer = get_channel_layer()
+        if channel_layer:
+            room_name = f"org_{org_id}_group_{group_id or 'general'}"
+            async_to_sync(channel_layer.group_send)(
+                room_name,
+                {"type": "chat_message_deleted", "deleted_id": msg_id},
+            )
+
+
+class CalendarEventViewSet(OrgScopedViewSet):
+    queryset = CalendarEvent.objects.all()
+    serializer_class = CalendarEventSerializer
+
+    def perform_create(self, serializer):
+        self._verify_org_membership(serializer.validated_data["organization"], require_write=True)
+        serializer.save(created_by=self.request.user)
+
+
+class TimeLogViewSet(OrgScopedViewSet):
+    queryset = TimeLog.objects.select_related("user", "goal", "task").all()
+    serializer_class = TimeLogSerializer
+
+    def perform_create(self, serializer):
+        self._verify_org_membership(serializer.validated_data["organization"], require_write=True)
+        serializer.save(user=self.request.user)
+
+
+class WorkspaceAnalyticsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        raw_org_id = request.query_params.get("organization")
+        if not raw_org_id:
+            return Response({"detail": "organization query parameter is required."}, status=400)
+        org_id = parse_positive_int(raw_org_id, "organization")
+
+        if not Membership.objects.filter(organization_id=org_id, user=request.user).exists():
+            raise PermissionDenied("You are not a member of this organization.")
+
+        today = timezone.now().date()
+        days = [today - timedelta(days=i) for i in range(6, -1, -1)]
+        logs_by_day = {
+            row["date"]: float(row["total"] or 0)
+            for row in TimeLog.objects.filter(organization_id=org_id, date__gte=days[0])
+            .values("date")
+            .annotate(total=Sum("hours"))
+        }
+        daily_volume = [
+            {"date": d.isoformat(), "day": d.strftime("%a"), "hours": logs_by_day.get(d, 0)}
+            for d in days
+        ]
+
+        tasks = Task.objects.filter(organization_id=org_id)
+        total_tasks = tasks.count()
+        status_counts = {
+            "todo": tasks.filter(status="todo").count(),
+            "in_progress": tasks.filter(status="in_progress").count(),
+            "done": tasks.filter(status="done").count(),
+        }
+        total_estimated_hours = float(tasks.aggregate(total=Sum("duration_hours"))["total"] or 0)
+        total_logged_hours = float(TimeLog.objects.filter(organization_id=org_id).aggregate(total=Sum("hours"))["total"] or 0)
+        total_goals = Goal.objects.filter(organization_id=org_id).count()
+
+        return Response(
+            {
+                "daily_volume": daily_volume,
+                "total_tasks": total_tasks,
+                "total_goals": total_goals,
+                "status_counts": status_counts,
+                "total_estimated_hours": total_estimated_hours,
+                "total_logged_hours": total_logged_hours,
+            }
+        )

@@ -1,0 +1,157 @@
+from channels.testing import WebsocketCommunicator
+from django.core import mail
+from django.test import override_settings
+from rest_framework import status
+from rest_framework.test import APITestCase
+from rest_framework_simplejwt.tokens import AccessToken
+
+from accounts.models import User
+from config.asgi import application
+from organizations.models import JoinRequest, Membership, Organization
+from workspace.models import ChatGroup, Goal, Message, Task
+
+
+@override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+class AuditSecurityAndFlowTests(APITestCase):
+    def test_case_insensitive_signup_otp_and_login(self):
+        res = self.client.post(
+            "/api/auth/signup/",
+            {"email": "TestUser@Example.COM", "full_name": "Test User", "password": "secret123"},
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(len(mail.outbox), 1)
+
+        user = User.objects.get(email="testuser@example.com")
+        res = self.client.post(
+            "/api/auth/verify-otp/",
+            {"email": "  testuser@example.com ", "otp": f" {user.otp_code} "},
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIn("access", res.data["tokens"])
+
+        login_res = self.client.post(
+            "/api/auth/login/",
+            {"email": "TESTUSER@example.com", "password": "secret123"},
+        )
+        self.assertEqual(login_res.status_code, status.HTTP_200_OK)
+
+    def test_unverified_resignup_resends_otp(self):
+        self.client.post(
+            "/api/auth/signup/",
+            {"email": "new@example.com", "full_name": "First", "password": "secret123"},
+        )
+        res = self.client.post(
+            "/api/auth/signup/",
+            {"email": "new@example.com", "full_name": "Updated", "password": "secret123"},
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(User.objects.filter(email="new@example.com").count(), 1)
+        self.assertEqual(User.objects.get(email="new@example.com").full_name, "Updated")
+
+    def test_rbac_viewer_cannot_mutate_and_cross_org_rejected(self):
+        admin = User.objects.create_user(email="admin@example.com", full_name="Admin", password="pw", is_verified=True)
+        viewer = User.objects.create_user(email="viewer@example.com", full_name="Viewer", password="pw", is_verified=True)
+
+        org_a = Organization.objects.create(name="Org A", created_by=admin)
+        org_b = Organization.objects.create(name="Org B", created_by=admin)
+        Membership.objects.create(organization=org_a, user=admin, role=Membership.ROLE_ADMIN)
+        Membership.objects.create(organization=org_a, user=viewer, role=Membership.ROLE_VIEWER)
+        Membership.objects.create(organization=org_b, user=admin, role=Membership.ROLE_ADMIN)
+
+        goal_b = Goal.objects.create(organization=org_b, owner=admin, title="Org B Goal")
+
+        self.client.force_authenticate(user=viewer)
+        res = self.client.post("/api/workspace/goals/", {"organization": org_a.id, "title": "Hack"})
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+        res = self.client.patch(f"/api/organizations/{org_a.id}/", {"name": "Renamed"})
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(user=admin)
+        res = self.client.post(
+            "/api/workspace/tasks/",
+            {"organization": org_a.id, "goal": goal_b.id, "title": "Cross-org task"},
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_message_ownership_enforced(self):
+        admin = User.objects.create_user(email="a@example.com", full_name="A", password="pw", is_verified=True)
+        member = User.objects.create_user(email="m@example.com", full_name="M", password="pw", is_verified=True)
+        org = Organization.objects.create(name="Org", created_by=admin)
+        Membership.objects.create(organization=org, user=admin, role=Membership.ROLE_ADMIN)
+        Membership.objects.create(organization=org, user=member, role=Membership.ROLE_MEMBER)
+
+        msg = Message.objects.create(organization=org, sender=admin, content="Admin msg")
+        self.client.force_authenticate(user=member)
+        res = self.client.delete(f"/api/workspace/messages/{msg.id}/")
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_portal_hides_invite_code_from_non_members_and_join_clears_pending(self):
+        owner = User.objects.create_user(email="o@example.com", full_name="O", password="pw", is_verified=True)
+        outsider = User.objects.create_user(email="x@example.com", full_name="X", password="pw", is_verified=True)
+        org = Organization.objects.create(name="Secret Org", created_by=owner)
+        Membership.objects.create(organization=org, user=owner, role=Membership.ROLE_ADMIN)
+
+        self.client.force_authenticate(user=outsider)
+        portal_res = self.client.get("/api/organizations/portal/")
+        self.assertEqual(portal_res.status_code, status.HTTP_200_OK)
+        self.assertIsNone(portal_res.data[0]["invite_code"])
+        self.assertEqual(portal_res.data[0]["membership_status"], "none")
+
+        apply_res = self.client.post(f"/api/organizations/{org.id}/apply/")
+        self.assertEqual(apply_res.status_code, status.HTTP_201_CREATED)
+
+        # Joining with invite code clears pending request
+        join_res = self.client.post("/api/organizations/join/", {"invite_code": org.invite_code})
+        self.assertEqual(join_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(JoinRequest.objects.get(organization=org, user=outsider).status, JoinRequest.STATUS_APPROVED)
+
+    def test_invalid_query_params_return_400_and_goal_task_analytics(self):
+        user = User.objects.create_user(email="u@example.com", full_name="U", password="pw", is_verified=True)
+        org = Organization.objects.create(name="Org", created_by=user)
+        Membership.objects.create(organization=org, user=user, role=Membership.ROLE_ADMIN)
+        goal = Goal.objects.create(organization=org, owner=user, title="Launch")
+        Task.objects.create(organization=org, goal=goal, created_by=user, title="T1", duration_hours=2.5, status="done")
+
+        self.client.force_authenticate(user=user)
+        bad_res = self.client.get("/api/workspace/analytics/?organization=abc")
+        self.assertEqual(bad_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        goals_res = self.client.get(f"/api/workspace/goals/?organization={org.id}")
+        self.assertEqual(goals_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(goals_res.data[0]["task_count"], 1)
+        self.assertEqual(goals_res.data[0]["completed_task_count"], 1)
+        self.assertEqual(goals_res.data[0]["total_duration_hours"], 2.5)
+
+    async def test_websocket_org_isolation(self):
+        from asgiref.sync import sync_to_async
+
+        u1 = await sync_to_async(User.objects.create_user)(
+            email="ws1@example.com", full_name="WS1", password="pw", is_verified=True
+        )
+        u2 = await sync_to_async(User.objects.create_user)(
+            email="ws2@example.com", full_name="WS2", password="pw", is_verified=True
+        )
+        org1 = await sync_to_async(Organization.objects.create)(name="WS Org 1", created_by=u1)
+        org2 = await sync_to_async(Organization.objects.create)(name="WS Org 2", created_by=u2)
+        await sync_to_async(Membership.objects.create)(organization=org1, user=u1, role=Membership.ROLE_MEMBER)
+        await sync_to_async(Membership.objects.create)(organization=org2, user=u2, role=Membership.ROLE_MEMBER)
+        grp1 = await sync_to_async(ChatGroup.objects.create)(organization=org1, name="dev", created_by=u1)
+
+        tok1 = str(AccessToken.for_user(u1))
+        tok2 = str(AccessToken.for_user(u2))
+
+        # Outsider u2 cannot connect to org1's WebSocket
+        comm_outsider = WebsocketCommunicator(application, f"/ws/chat/{org1.id}/?token={tok2}&group={grp1.id}")
+        connected, _ = await comm_outsider.connect()
+        self.assertFalse(connected)
+
+        # Member u1 connects and sends a message in org1's group
+        comm_member = WebsocketCommunicator(application, f"/ws/chat/{org1.id}/?token={tok1}&group={grp1.id}")
+        connected, _ = await comm_member.connect()
+        self.assertTrue(connected)
+        await comm_member.send_json_to({"content": "Hello Org 1"})
+        response = await comm_member.receive_json_from()
+        self.assertEqual(response["content"], "Hello Org 1")
+        self.assertEqual(response["group"], grp1.id)
+        await comm_member.disconnect()

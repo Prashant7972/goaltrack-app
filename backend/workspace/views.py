@@ -10,12 +10,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from organizations.models import Membership
-from .models import CalendarEvent, ChatGroup, Goal, Message, Task, TimeLog
+from .models import CalendarEvent, ChatGroup, Goal, Message, Task, TaskComment, TimeLog
 from .serializers import (
     CalendarEventSerializer,
     ChatGroupSerializer,
     GoalSerializer,
     MessageSerializer,
+    TaskCommentSerializer,
     TaskSerializer,
     TimeLogSerializer,
 )
@@ -75,9 +76,54 @@ class TaskViewSet(OrgScopedViewSet):
     queryset = Task.objects.all().order_by("-created_at")
     serializer_class = TaskSerializer
 
+    def get_queryset(self):
+        qs = super().get_queryset()
+        parent_id = self.request.query_params.get("parent")
+        if parent_id:
+            qs = qs.filter(parent_id=parse_positive_int(parent_id, "parent"))
+        return qs
+
     def perform_create(self, serializer):
         self._verify_org_membership(serializer.validated_data["organization"], require_write=True)
         serializer.save(created_by=self.request.user)
+
+
+class TaskCommentViewSet(viewsets.ModelViewSet):
+    permission_classes = [IsAuthenticated]
+    serializer_class = TaskCommentSerializer
+    queryset = TaskComment.objects.select_related("author", "task").all()
+
+    def get_queryset(self):
+        user_orgs = Membership.objects.filter(user=self.request.user).values_list("organization_id", flat=True)
+        qs = self.queryset.filter(task__organization_id__in=user_orgs)
+        task_id = self.request.query_params.get("task")
+        if task_id:
+            qs = qs.filter(task_id=parse_positive_int(task_id, "task"))
+        return qs
+
+    def _verify_task_write(self, task):
+        membership = Membership.objects.filter(organization=task.organization, user=self.request.user).first()
+        if not membership:
+            raise PermissionDenied("You are not a member of this organization.")
+        if membership.role == Membership.ROLE_VIEWER:
+            raise PermissionDenied("Viewers have read-only access in this organization.")
+        return membership
+
+    def perform_create(self, serializer):
+        self._verify_task_write(serializer.validated_data["task"])
+        serializer.save(author=self.request.user)
+
+    def perform_update(self, serializer):
+        membership = self._verify_task_write(serializer.instance.task)
+        if serializer.instance.author_id != self.request.user.id and membership.role != Membership.ROLE_ADMIN:
+            raise PermissionDenied("You can only edit your own comments.")
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        membership = self._verify_task_write(instance.task)
+        if instance.author_id != self.request.user.id and membership.role != Membership.ROLE_ADMIN:
+            raise PermissionDenied("You can only delete your own comments.")
+        instance.delete()
 
 
 class ChatGroupViewSet(OrgScopedViewSet):
@@ -183,6 +229,7 @@ class WorkspaceAnalyticsView(APIView):
         status_counts = {
             "todo": tasks.filter(status="todo").count(),
             "in_progress": tasks.filter(status="in_progress").count(),
+            "in_review": tasks.filter(status="in_review").count(),
             "done": tasks.filter(status="done").count(),
         }
         total_estimated_hours = float(tasks.aggregate(total=Sum("duration_hours"))["total"] or 0)

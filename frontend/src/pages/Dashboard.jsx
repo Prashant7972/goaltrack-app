@@ -32,7 +32,7 @@ export default function Dashboard() {
   const daily = analytics?.daily_volume || [];
   const maxHours = Math.max(...daily.map((d) => d.hours), 1);
   const totalTasks = analytics?.total_tasks || 0;
-  const status = analytics?.status_counts || { todo: 0, in_progress: 0, done: 0 };
+  const status = analytics?.status_counts || { todo: 0, in_progress: 0, in_review: 0, done: 0 };
 
   const pct = (count) => (totalTasks > 0 ? Math.round((count / totalTasks) * 100) : 0);
 
@@ -106,6 +106,7 @@ export default function Dashboard() {
 
           {[
             { label: "Completed (Done)", count: status.done, color: "#16a34a" },
+            { label: "In Review", count: status.in_review || 0, color: "#7c3aed" },
             { label: "In Progress", count: status.in_progress, color: "#2563eb" },
             { label: "To Do", count: status.todo, color: "#94a3b8" },
           ].map((row) => {

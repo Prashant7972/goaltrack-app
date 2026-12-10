@@ -1,10 +1,20 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
-from .views import CalendarEventViewSet, ChatGroupViewSet, GoalViewSet, MessageViewSet, TaskViewSet, TimeLogViewSet, WorkspaceAnalyticsView
+from .views import (
+    CalendarEventViewSet,
+    ChatGroupViewSet,
+    GoalViewSet,
+    MessageViewSet,
+    TaskCommentViewSet,
+    TaskViewSet,
+    TimeLogViewSet,
+    WorkspaceAnalyticsView,
+)
 
 router = DefaultRouter()
 router.register("goals", GoalViewSet, basename="goal")
 router.register("tasks", TaskViewSet, basename="task")
+router.register("task-comments", TaskCommentViewSet, basename="task-comment")
 router.register("chat-groups", ChatGroupViewSet, basename="chat-group")
 router.register("messages", MessageViewSet, basename="message")
 router.register("events", CalendarEventViewSet, basename="event")

@@ -155,3 +155,38 @@ class AuditSecurityAndFlowTests(APITestCase):
         self.assertEqual(response["content"], "Hello Org 1")
         self.assertEqual(response["group"], grp1.id)
         await comm_member.disconnect()
+
+    def test_jira_subtasks_comments_and_in_review_status(self):
+        user = User.objects.create_user(email="dev@example.com", full_name="Dev", password="pw", is_verified=True)
+        viewer = User.objects.create_user(email="view@example.com", full_name="View", password="pw", is_verified=True)
+        org = Organization.objects.create(name="Eng", created_by=user)
+        Membership.objects.create(organization=org, user=user, role=Membership.ROLE_MEMBER)
+        Membership.objects.create(organization=org, user=viewer, role=Membership.ROLE_VIEWER)
+
+        self.client.force_authenticate(user=user)
+        story = self.client.post(
+            "/api/workspace/tasks/",
+            {"organization": org.id, "title": "Auth flow", "issue_type": "story", "story_points": 5, "duration_hours": "4.0"},
+        )
+        self.assertEqual(story.status_code, status.HTTP_201_CREATED)
+        story_id = story.data["id"]
+
+        sub = self.client.post(
+            "/api/workspace/tasks/",
+            {"organization": org.id, "parent": story_id, "title": "Write tests", "issue_type": "subtask", "status": "done"},
+        )
+        self.assertEqual(sub.status_code, status.HTTP_201_CREATED)
+
+        # Move story to in_review and add comment
+        patch_res = self.client.patch(f"/api/workspace/tasks/{story_id}/", {"status": "in_review"})
+        self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_res.data["subtask_count"], 1)
+        self.assertEqual(patch_res.data["completed_subtask_count"], 1)
+
+        comment_res = self.client.post("/api/workspace/task-comments/", {"task": story_id, "content": "Ready for QA"})
+        self.assertEqual(comment_res.status_code, status.HTTP_201_CREATED)
+
+        # Viewer cannot post comment
+        self.client.force_authenticate(user=viewer)
+        denied = self.client.post("/api/workspace/task-comments/", {"task": story_id, "content": "Nope"})
+        self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)

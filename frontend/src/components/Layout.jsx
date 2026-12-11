@@ -4,6 +4,8 @@ import {
   Calendar,
   CheckSquare,
   Clock,
+  FolderKanban,
+  Layers,
   LayoutDashboard,
   LogOut,
   MessageSquare,
@@ -74,8 +76,10 @@ export default function Layout() {
         <nav style={{ display: "flex", flexDirection: "column", gap: "0.25rem", flex: 1 }}>
           {[
             { to: "/dashboard", icon: <LayoutDashboard size={17} />, label: "Track & Analytics" },
-            { to: "/goals", icon: <Target size={17} />, label: "Goals" },
-            { to: "/tasks", icon: <CheckSquare size={17} />, label: "Tasks" },
+            { to: "/projects", icon: <FolderKanban size={17} />, label: "Projects" },
+            { to: "/backlog", icon: <Layers size={17} />, label: "Backlog & Sprints" },
+            { to: "/tasks", icon: <CheckSquare size={17} />, label: "Board & Issues" },
+            { to: "/goals", icon: <Target size={17} />, label: "Goals (Epics)" },
             { to: "/messages", icon: <MessageSquare size={17} />, label: "Messages" },
             { to: "/calendar", icon: <Calendar size={17} />, label: "Calendar" },
             { to: "/track", icon: <Clock size={17} />, label: "Time Logs" },

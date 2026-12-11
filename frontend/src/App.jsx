@@ -7,6 +7,8 @@ import VerifyOTP from "./pages/VerifyOTP";
 import Dashboard from "./pages/Dashboard";
 import Organizations from "./pages/Organizations";
 import Goals from "./pages/Goals";
+import Projects from "./pages/Projects";
+import Backlog from "./pages/Backlog";
 import Tasks from "./pages/Tasks";
 import Messages from "./pages/Messages";
 import CalendarPage from "./pages/CalendarPage";
@@ -54,6 +56,8 @@ export default function App() {
           >
             <Route index element={<Navigate to="/organizations" replace />} />
             <Route path="dashboard" element={<Dashboard />} />
+            <Route path="projects" element={<Projects />} />
+            <Route path="backlog" element={<Backlog />} />
             <Route path="goals" element={<Goals />} />
             <Route path="tasks" element={<Tasks />} />
             <Route path="messages" element={<Messages />} />

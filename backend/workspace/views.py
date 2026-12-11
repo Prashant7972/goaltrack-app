@@ -1,21 +1,25 @@
 from datetime import timedelta
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
+from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
-from rest_framework import viewsets
+from rest_framework import status, viewsets
+from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from organizations.models import Membership
-from .models import CalendarEvent, ChatGroup, Goal, Message, Task, TaskComment, TimeLog
+from .models import CalendarEvent, ChatGroup, Goal, Message, Project, Sprint, Task, TaskComment, TimeLog
 from .serializers import (
     CalendarEventSerializer,
     ChatGroupSerializer,
     GoalSerializer,
     MessageSerializer,
+    ProjectSerializer,
+    SprintSerializer,
     TaskCommentSerializer,
     TaskSerializer,
     TimeLogSerializer,
@@ -72,8 +76,69 @@ class GoalViewSet(OrgScopedViewSet):
         serializer.save(owner=self.request.user)
 
 
+class ProjectViewSet(OrgScopedViewSet):
+    queryset = Project.objects.all()
+    serializer_class = ProjectSerializer
+
+    def perform_create(self, serializer):
+        self._verify_org_membership(serializer.validated_data["organization"], require_write=True)
+        serializer.save()
+
+
+class SprintViewSet(OrgScopedViewSet):
+    queryset = Sprint.objects.select_related("project").all()
+    serializer_class = SprintSerializer
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        project_id = self.request.query_params.get("project")
+        if project_id:
+            qs = qs.filter(project_id=parse_positive_int(project_id, "project"))
+        return qs
+
+    def perform_create(self, serializer):
+        self._verify_org_membership(serializer.validated_data["organization"], require_write=True)
+        serializer.save()
+
+    @action(detail=True, methods=["post"])
+    def start(self, request, pk=None):
+        sprint = self.get_object()
+        self._verify_org_membership(sprint.organization, require_write=True)
+        if sprint.status == Sprint.STATUS_COMPLETED:
+            return Response({"detail": "Completed sprint cannot be restarted."}, status=status.HTTP_400_BAD_REQUEST)
+        if Sprint.objects.filter(project=sprint.project, status=Sprint.STATUS_ACTIVE).exclude(pk=sprint.pk).exists():
+            return Response(
+                {"detail": "Another sprint is already active in this project."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        sprint.status = Sprint.STATUS_ACTIVE
+        sprint.save(update_fields=["status"])
+        return Response(SprintSerializer(sprint).data)
+
+    @action(detail=True, methods=["post"])
+    def complete(self, request, pk=None):
+        sprint = self.get_object()
+        self._verify_org_membership(sprint.organization, require_write=True)
+        next_sprint_id = request.data.get("next_sprint_id")
+        next_sprint = None
+        if next_sprint_id:
+            next_sprint = Sprint.objects.filter(
+                id=parse_positive_int(next_sprint_id, "next_sprint_id"),
+                project=sprint.project,
+            ).exclude(pk=sprint.pk).first()
+            if not next_sprint:
+                return Response({"detail": "Invalid target sprint."}, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            sprint.status = Sprint.STATUS_COMPLETED
+            sprint.save(update_fields=["status"])
+            sprint.tasks.exclude(status="done").update(sprint=next_sprint)
+
+        return Response(SprintSerializer(sprint).data)
+
+
 class TaskViewSet(OrgScopedViewSet):
-    queryset = Task.objects.all().order_by("-created_at")
+    queryset = Task.objects.select_related("project", "sprint", "goal", "assignee", "created_by").all().order_by("-created_at")
     serializer_class = TaskSerializer
 
     def get_queryset(self):
@@ -81,11 +146,40 @@ class TaskViewSet(OrgScopedViewSet):
         parent_id = self.request.query_params.get("parent")
         if parent_id:
             qs = qs.filter(parent_id=parse_positive_int(parent_id, "parent"))
+        project_id = self.request.query_params.get("project")
+        if project_id:
+            qs = qs.filter(project_id=parse_positive_int(project_id, "project"))
+        sprint_id = self.request.query_params.get("sprint")
+        if sprint_id == "backlog":
+            qs = qs.filter(sprint__isnull=True)
+        elif sprint_id:
+            qs = qs.filter(sprint_id=parse_positive_int(sprint_id, "sprint"))
         return qs
+
+    def _allocate_issue_key(self, project):
+        locked_project = Project.objects.select_for_update().get(pk=project.pk)
+        locked_project.issue_counter += 1
+        locked_project.save(update_fields=["issue_counter"])
+        return f"{locked_project.key}-{locked_project.issue_counter}"
 
     def perform_create(self, serializer):
         self._verify_org_membership(serializer.validated_data["organization"], require_write=True)
-        serializer.save(created_by=self.request.user)
+        project = serializer.validated_data.get("project")
+        with transaction.atomic():
+            issue_key = self._allocate_issue_key(project) if project else ""
+            serializer.save(created_by=self.request.user, issue_key=issue_key)
+
+    def perform_update(self, serializer):
+        self._verify_org_membership(serializer.instance.organization, require_write=True)
+        new_org = serializer.validated_data.get("organization")
+        if new_org and new_org != serializer.instance.organization:
+            self._verify_org_membership(new_org, require_write=True)
+        with transaction.atomic():
+            project = serializer.validated_data.get("project", serializer.instance.project)
+            extra = {}
+            if project and (not serializer.instance.issue_key or project.id != serializer.instance.project_id):
+                extra["issue_key"] = self._allocate_issue_key(project)
+            serializer.save(**extra)
 
 
 class TaskCommentViewSet(viewsets.ModelViewSet):

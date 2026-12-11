@@ -190,3 +190,50 @@ class AuditSecurityAndFlowTests(APITestCase):
         self.client.force_authenticate(user=viewer)
         denied = self.client.post("/api/workspace/task-comments/", {"task": story_id, "content": "Nope"})
         self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_projects_issue_keys_and_sprint_lifecycle(self):
+        user = User.objects.create_user(email="pm@example.com", full_name="PM", password="pw", is_verified=True)
+        org = Organization.objects.create(name="Product Org", created_by=user)
+        Membership.objects.create(organization=org, user=user, role=Membership.ROLE_ADMIN)
+        self.client.force_authenticate(user=user)
+
+        proj_res = self.client.post(
+            "/api/workspace/projects/",
+            {"organization": org.id, "name": "GoalTrack Core", "key": "gt"},
+        )
+        self.assertEqual(proj_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(proj_res.data["key"], "GT")
+        proj_id = proj_res.data["id"]
+
+        s1 = self.client.post(
+            "/api/workspace/sprints/",
+            {"organization": org.id, "project": proj_id, "name": "Sprint 1"},
+        )
+        s2 = self.client.post(
+            "/api/workspace/sprints/",
+            {"organization": org.id, "project": proj_id, "name": "Sprint 2"},
+        )
+        self.assertEqual(s1.status_code, status.HTTP_201_CREATED)
+        s1_id, s2_id = s1.data["id"], s2.data["id"]
+
+        # Create tasks in project -> auto-incrementing GT-1, GT-2
+        t1 = self.client.post(
+            "/api/workspace/tasks/",
+            {"organization": org.id, "project": proj_id, "sprint": s1_id, "title": "Setup CI", "status": "done"},
+        )
+        t2 = self.client.post(
+            "/api/workspace/tasks/",
+            {"organization": org.id, "project": proj_id, "sprint": s1_id, "title": "Add OAuth", "status": "in_progress"},
+        )
+        self.assertEqual(t1.data["issue_key"], "GT-1")
+        self.assertEqual(t2.data["issue_key"], "GT-2")
+
+        # Start Sprint 1; starting Sprint 2 while Sprint 1 is active fails
+        self.assertEqual(self.client.post(f"/api/workspace/sprints/{s1_id}/start/").status_code, status.HTTP_200_OK)
+        self.assertEqual(self.client.post(f"/api/workspace/sprints/{s2_id}/start/").status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Complete Sprint 1 -> unfinished task t2 rolls back to backlog (sprint=None)
+        comp_res = self.client.post(f"/api/workspace/sprints/{s1_id}/complete/")
+        self.assertEqual(comp_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(Task.objects.get(id=t1.data["id"]).sprint_id, s1_id)
+        self.assertIsNone(Task.objects.get(id=t2.data["id"]).sprint_id)

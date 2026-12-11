@@ -7,6 +7,8 @@ export default function TaskDetailModal({
   allTasks,
   goals,
   members,
+  projects = [],
+  sprints = [],
   activeOrg,
   user,
   isViewer,
@@ -20,6 +22,8 @@ export default function TaskDetailModal({
     issue_type: task.issue_type || "task",
     status: task.status,
     priority: task.priority,
+    project: task.project || "",
+    sprint: task.sprint || "",
     goal: task.goal || "",
     assignee: task.assignee || "",
     duration_hours: task.duration_hours || "1.0",
@@ -54,6 +58,8 @@ export default function TaskDetailModal({
     try {
       await api.patch(`/workspace/tasks/${task.id}/`, {
         ...form,
+        project: form.project || null,
+        sprint: form.sprint || null,
         goal: form.goal || null,
         assignee: form.assignee || null,
         story_points: form.story_points === "" ? null : Number(form.story_points),
@@ -74,6 +80,8 @@ export default function TaskDetailModal({
     try {
       await api.post("/workspace/tasks/", {
         organization: activeOrg.id,
+        project: task.project || null,
+        sprint: task.sprint || null,
         parent: task.id,
         goal: task.goal || null,
         title: subtaskTitle.trim(),
@@ -157,7 +165,7 @@ export default function TaskDetailModal({
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem", borderBottom: "1px solid var(--slate-200)", paddingBottom: "0.75rem" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
             <span className="badge" style={{ textTransform: "uppercase" }}>{form.issue_type}</span>
-            <span style={{ color: "#64748b", fontSize: "0.85rem" }}>ISSUE-{task.id}</span>
+            <span style={{ color: "#64748b", fontSize: "0.85rem", fontWeight: 600 }}>{task.display_key || `ISSUE-${task.id}`}</span>
             {task.parent_title && (
               <span className="badge" style={{ background: "#f1f5f9", color: "#475569" }}>
                 Parent: {task.parent_title}
@@ -343,6 +351,36 @@ export default function TaskDetailModal({
                 {members.map((m) => (
                   <option key={m.user} value={m.user}>{m.user_name}</option>
                 ))}
+              </select>
+            </div>
+            <div className="form-group">
+              <label>Project</label>
+              <select
+                className="form-control"
+                value={form.project}
+                onChange={(e) => setForm({ ...form, project: e.target.value, sprint: "" })}
+                disabled={isViewer}
+              >
+                <option value="">None</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>{p.key} — {p.name}</option>
+                ))}
+              </select>
+            </div>
+            <div className="form-group">
+              <label>Sprint</label>
+              <select
+                className="form-control"
+                value={form.sprint}
+                onChange={(e) => setForm({ ...form, sprint: e.target.value })}
+                disabled={isViewer}
+              >
+                <option value="">Backlog</option>
+                {sprints
+                  .filter((s) => !form.project || String(s.project) === String(form.project))
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>{s.name} ({s.status})</option>
+                  ))}
               </select>
             </div>
             <div className="form-group">

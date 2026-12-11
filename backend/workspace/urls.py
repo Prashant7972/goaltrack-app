@@ -5,6 +5,8 @@ from .views import (
     ChatGroupViewSet,
     GoalViewSet,
     MessageViewSet,
+    ProjectViewSet,
+    SprintViewSet,
     TaskCommentViewSet,
     TaskViewSet,
     TimeLogViewSet,
@@ -12,6 +14,8 @@ from .views import (
 )
 
 router = DefaultRouter()
+router.register("projects", ProjectViewSet, basename="project")
+router.register("sprints", SprintViewSet, basename="sprint")
 router.register("goals", GoalViewSet, basename="goal")
 router.register("tasks", TaskViewSet, basename="task")
 router.register("task-comments", TaskCommentViewSet, basename="task-comment")

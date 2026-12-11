@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { CheckSquare, Columns3, List, MessageSquare, Plus, Search, Trash2 } from "lucide-react";
 import api, { getErrorMessage } from "../api";
 import { useAuth } from "../context/AuthContext";
@@ -12,6 +13,8 @@ const EMPTY_FORM = {
   priority: "medium",
   duration_hours: "1.0",
   story_points: "",
+  project: "",
+  sprint: "",
   goal: "",
   assignee: "",
   due_date: "",
@@ -33,8 +36,11 @@ const TYPE_STYLES = {
 
 export default function Tasks() {
   const { activeOrg, user } = useAuth();
+  const [searchParams] = useSearchParams();
   const [tasks, setTasks] = useState([]);
   const [goals, setGoals] = useState([]);
+  const [projects, setProjects] = useState([]);
+  const [sprints, setSprints] = useState([]);
   const [members, setMembers] = useState([]);
   const [viewMode, setViewMode] = useState("board");
   const [showCreate, setShowCreate] = useState(false);
@@ -42,6 +48,8 @@ export default function Tasks() {
   const [selectedTaskId, setSelectedTaskId] = useState(null);
   const [draggedId, setDraggedId] = useState(null);
   const [search, setSearch] = useState("");
+  const [filterProject, setFilterProject] = useState(searchParams.get("project") || "");
+  const [filterSprint, setFilterSprint] = useState("");
   const [filterType, setFilterType] = useState("");
   const [filterPriority, setFilterPriority] = useState("");
   const [filterAssignee, setFilterAssignee] = useState("");
@@ -51,13 +59,17 @@ export default function Tasks() {
   const fetchData = async () => {
     if (!activeOrg) return;
     try {
-      const [tRes, gRes, mRes] = await Promise.all([
+      const [tRes, gRes, pRes, sRes, mRes] = await Promise.all([
         api.get(`/workspace/tasks/?organization=${activeOrg.id}`),
         api.get(`/workspace/goals/?organization=${activeOrg.id}`),
+        api.get(`/workspace/projects/?organization=${activeOrg.id}`),
+        api.get(`/workspace/sprints/?organization=${activeOrg.id}`),
         api.get(`/organizations/${activeOrg.id}/members/`),
       ]);
       setTasks(tRes.data);
       setGoals(gRes.data);
+      setProjects(pRes.data);
+      setSprints(sRes.data);
       setMembers(mRes.data);
     } catch (err) {
       setError(getErrorMessage(err, "Failed to load tasks."));
@@ -76,6 +88,8 @@ export default function Tasks() {
       await api.post("/workspace/tasks/", {
         ...form,
         organization: activeOrg.id,
+        project: form.project || null,
+        sprint: form.sprint || null,
         goal: form.goal || null,
         assignee: form.assignee || null,
         story_points: form.story_points === "" ? null : Number(form.story_points),
@@ -120,7 +134,10 @@ export default function Tasks() {
 
   const filteredTasks = tasks.filter((t) => {
     if (viewMode === "board" && t.parent) return false;
-    if (search && !t.title.toLowerCase().includes(search.toLowerCase())) return false;
+    if (search && !t.title.toLowerCase().includes(search.toLowerCase()) && !(t.display_key || "").toLowerCase().includes(search.toLowerCase())) return false;
+    if (filterProject && String(t.project || "") !== filterProject) return false;
+    if (filterSprint === "backlog" && t.sprint) return false;
+    if (filterSprint && filterSprint !== "backlog" && String(t.sprint || "") !== filterSprint) return false;
     if (filterType && t.issue_type !== filterType) return false;
     if (filterPriority && t.priority !== filterPriority) return false;
     if (filterAssignee && String(t.assignee || "") !== filterAssignee) return false;
@@ -170,6 +187,26 @@ export default function Tasks() {
                 <option value="story">Story</option>
                 <option value="task">Task</option>
                 <option value="bug">Bug</option>
+              </select>
+            </div>
+            <div className="form-group">
+              <label>Project</label>
+              <select className="form-control" value={form.project} onChange={(e) => setForm({ ...form, project: e.target.value, sprint: "" })}>
+                <option value="">None</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>{p.key} — {p.name}</option>
+                ))}
+              </select>
+            </div>
+            <div className="form-group">
+              <label>Sprint</label>
+              <select className="form-control" value={form.sprint} onChange={(e) => setForm({ ...form, sprint: e.target.value })}>
+                <option value="">Backlog</option>
+                {sprints
+                  .filter((s) => !form.project || String(s.project) === String(form.project))
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>{s.name} ({s.status})</option>
+                  ))}
               </select>
             </div>
             <div className="form-group">
@@ -241,6 +278,21 @@ export default function Tasks() {
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
+        <select className="form-control" style={{ width: "auto" }} value={filterProject} onChange={(e) => { setFilterProject(e.target.value); setFilterSprint(""); }}>
+          <option value="">All Projects</option>
+          {projects.map((p) => (
+            <option key={p.id} value={String(p.id)}>{p.key} — {p.name}</option>
+          ))}
+        </select>
+        <select className="form-control" style={{ width: "auto" }} value={filterSprint} onChange={(e) => setFilterSprint(e.target.value)}>
+          <option value="">All Sprints</option>
+          <option value="backlog">Backlog</option>
+          {sprints
+            .filter((s) => !filterProject || String(s.project) === filterProject)
+            .map((s) => (
+              <option key={s.id} value={String(s.id)}>{s.name}</option>
+            ))}
+        </select>
         <select className="form-control" style={{ width: "auto" }} value={filterType} onChange={(e) => setFilterType(e.target.value)}>
           <option value="">All Types</option>
           <option value="story">Story</option>
@@ -303,7 +355,7 @@ export default function Tasks() {
                       >
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.35rem" }}>
                           <span className="badge" style={{ background: typeStyle.bg, color: typeStyle.color, textTransform: "uppercase", fontSize: "0.68rem" }}>
-                            {t.issue_type} · #{t.id}
+                            {t.issue_type} · {t.display_key}
                           </span>
                           <span style={{ fontSize: "0.72rem", fontWeight: 600, color: t.priority === "high" ? "#dc2626" : "#64748b", textTransform: "uppercase" }}>
                             {t.priority}
@@ -364,7 +416,7 @@ export default function Tasks() {
             <tbody>
               {filteredTasks.map((t) => (
                 <tr key={t.id} onClick={() => setSelectedTaskId(t.id)} style={{ cursor: "pointer" }}>
-                  <td><code>ISSUE-{t.id}</code></td>
+                  <td><code>{t.display_key}</code></td>
                   <td><span className="badge">{t.issue_type}</span></td>
                   <td><strong>{t.title}</strong></td>
                   <td>{t.goal_title || "—"}</td>
@@ -395,6 +447,8 @@ export default function Tasks() {
           allTasks={tasks}
           goals={goals}
           members={members}
+          projects={projects}
+          sprints={sprints}
           activeOrg={activeOrg}
           user={user}
           isViewer={isViewer}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Hash, Plus, Send, Trash2 } from "lucide-react";
-import api, { WS_ORIGIN, getErrorMessage } from "../api";
+import api, { WS_ORIGIN, runApi } from "../api";
 import { useAuth } from "../context/AuthContext";
 
 export default function Messages() {
@@ -16,14 +16,11 @@ export default function Messages() {
   const messagesEndRef = useRef(null);
   const isViewer = activeOrg?.role === "viewer";
 
-  const fetchGroups = async (orgId) => {
-    try {
+  const fetchGroups = (orgId) =>
+    runApi(setError, "Failed to load groups.", async () => {
       const res = await api.get(`/workspace/chat-groups/?organization=${orgId}`);
       setGroups(res.data);
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to load groups."));
-    }
-  };
+    });
 
   useEffect(() => {
     if (!activeOrg) return;
@@ -35,14 +32,11 @@ export default function Messages() {
     if (!activeOrg) return;
     let active = true;
 
-    const loadMessages = async () => {
-      try {
+    const loadMessages = () =>
+      runApi(setError, "Failed to load messages.", async () => {
         const res = await api.get(`/workspace/messages/?organization=${activeOrg.id}&group=${selectedGroup}`);
         if (active) setMessages(res.data);
-      } catch (err) {
-        if (active) setError(getErrorMessage(err, "Failed to load messages."));
-      }
-    };
+      });
     loadMessages();
 
     const token = localStorage.getItem("access_token");
@@ -79,11 +73,10 @@ export default function Messages() {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  const handleCreateGroup = async (e) => {
+  const handleCreateGroup = (e) => {
     e.preventDefault();
     if (!newGroupName.trim() || !activeOrg) return;
-    setError("");
-    try {
+    runApi(setError, "Could not create group.", async () => {
       const res = await api.post("/workspace/chat-groups/", {
         organization: activeOrg.id,
         name: newGroupName.trim(),
@@ -91,33 +84,27 @@ export default function Messages() {
       setNewGroupName("");
       await fetchGroups(activeOrg.id);
       setSelectedGroup(String(res.data.id));
-    } catch (err) {
-      setError(getErrorMessage(err, "Could not create group."));
-    }
+    });
   };
 
-  const handleDeleteGroup = async (groupId) => {
-    setError("");
-    try {
+  const handleDeleteGroup = (groupId) =>
+    runApi(setError, "Could not delete group.", async () => {
       await api.delete(`/workspace/chat-groups/${groupId}/`);
       if (String(selectedGroup) === String(groupId)) setSelectedGroup("general");
       await fetchGroups(activeOrg.id);
-    } catch (err) {
-      setError(getErrorMessage(err, "Could not delete group."));
-    }
-  };
+    });
 
-  const handleSend = async (e) => {
+  const handleSend = (e) => {
     e.preventDefault();
     if (!content.trim() || !activeOrg) return;
-    setError("");
     const text = content.trim();
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      setError("");
       wsRef.current.send(JSON.stringify({ content: text }));
       setContent("");
       return;
     }
-    try {
+    runApi(setError, "Failed to send message.", async () => {
       const res = await api.post("/workspace/messages/", {
         organization: activeOrg.id,
         group: selectedGroup === "general" ? null : Number(selectedGroup),
@@ -125,20 +112,14 @@ export default function Messages() {
       });
       setContent("");
       setMessages((prev) => (prev.some((m) => m.id === res.data.id) ? prev : [...prev, res.data]));
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to send message."));
-    }
+    });
   };
 
-  const handleDelete = async (id) => {
-    setError("");
-    try {
+  const handleDelete = (id) =>
+    runApi(setError, "Failed to delete message.", async () => {
       await api.delete(`/workspace/messages/${id}/`);
       setMessages((prev) => prev.filter((m) => m.id !== id));
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to delete message."));
-    }
-  };
+    });
 
   if (!activeOrg) return <div className="card">Please select or create an organization first.</div>;
 

@@ -1,5 +1,7 @@
 from django.conf import settings
-from django.contrib.auth import authenticate, get_user_model
+from django.contrib.auth import get_user_model
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import send_mail
 from django.db import transaction
 from rest_framework import status
@@ -59,12 +61,15 @@ class SignupView(APIView):
             with transaction.atomic():
                 if existing:
                     existing.full_name = full_name
+                    validate_password(password, user=existing)
                     existing.set_password(password)
                     existing.save(update_fields=["full_name", "password"])
                     user = existing
                 else:
                     user = User.objects.create_user(email=email, full_name=full_name, password=password)
                 send_otp_email(user)
+        except DjangoValidationError as exc:
+            return Response({"password": list(exc.messages)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as exc:
             return Response(
                 {"detail": f"Failed to send verification email via SMTP: {exc}"},

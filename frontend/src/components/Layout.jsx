@@ -12,6 +12,7 @@ import {
   Target,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import UserAvatar from "./UserAvatar";
 
 export default function Layout() {
   const { user, activeOrg, logout } = useAuth();
@@ -21,13 +22,6 @@ export default function Layout() {
     logout();
     navigate("/login");
   };
-
-  const initials = (user?.full_name || user?.email || "U")
-    .split(" ")
-    .map((p) => p[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
 
   return (
     <div className="app-layout" style={{ background: "#f8fafc" }}>
@@ -156,28 +150,7 @@ export default function Layout() {
             </Link>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
-            <div
-              style={{
-                width: "34px",
-                height: "34px",
-                borderRadius: "50%",
-                background: "#dbeafe",
-                color: "#1e40af",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontWeight: 700,
-                fontSize: "0.8rem",
-              }}
-            >
-              {initials}
-            </div>
-            <div style={{ lineHeight: 1.2 }}>
-              <div style={{ fontSize: "0.85rem", fontWeight: 600, color: "#0f172a" }}>{user?.full_name}</div>
-              <div style={{ fontSize: "0.75rem", color: "#64748b" }}>{user?.email}</div>
-            </div>
-          </div>
+          <UserAvatar user={user} />
         </header>
 
         <main className="main-content" style={{ padding: "1.5rem 1.75rem" }}>

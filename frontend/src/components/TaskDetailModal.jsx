@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { CheckSquare, MessageSquare, Plus, Send, Trash2, X } from "lucide-react";
-import api, { getErrorMessage } from "../api";
+import api, { runApi } from "../api";
 
 export default function TaskDetailModal({
   task,
@@ -38,14 +38,11 @@ export default function TaskDetailModal({
 
   const subtasks = allTasks.filter((t) => t.parent === task.id);
 
-  const loadComments = async () => {
-    try {
+  const loadComments = () =>
+    runApi(setError, "Failed to load comments.", async () => {
       const res = await api.get(`/workspace/task-comments/?task=${task.id}`);
       setComments(res.data);
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to load comments."));
-    }
-  };
+    });
 
   useEffect(() => {
     loadComments();
@@ -54,8 +51,7 @@ export default function TaskDetailModal({
   const handleSave = async (e) => {
     e.preventDefault();
     setSaving(true);
-    setError("");
-    try {
+    await runApi(setError, "Failed to update issue.", async () => {
       await api.patch(`/workspace/tasks/${task.id}/`, {
         ...form,
         project: form.project || null,
@@ -66,18 +62,14 @@ export default function TaskDetailModal({
         due_date: form.due_date || null,
       });
       await onUpdated();
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to update issue."));
-    } finally {
-      setSaving(false);
-    }
+    });
+    setSaving(false);
   };
 
-  const handleAddSubtask = async (e) => {
+  const handleAddSubtask = (e) => {
     e.preventDefault();
     if (!subtaskTitle.trim()) return;
-    setError("");
-    try {
+    runApi(setError, "Failed to add subtask.", async () => {
       await api.post("/workspace/tasks/", {
         organization: activeOrg.id,
         project: task.project || null,
@@ -92,28 +84,23 @@ export default function TaskDetailModal({
       });
       setSubtaskTitle("");
       await onUpdated();
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to add subtask."));
-    }
+    });
   };
 
-  const toggleSubtaskDone = async (sub) => {
+  const toggleSubtaskDone = (sub) => {
     if (isViewer) return;
-    try {
+    runApi(setError, "Failed to update subtask.", async () => {
       await api.patch(`/workspace/tasks/${sub.id}/`, {
         status: sub.status === "done" ? "todo" : "done",
       });
       await onUpdated();
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to update subtask."));
-    }
+    });
   };
 
-  const handleAddComment = async (e) => {
+  const handleAddComment = (e) => {
     e.preventDefault();
     if (!commentText.trim()) return;
-    setError("");
-    try {
+    runApi(setError, "Failed to add comment.", async () => {
       await api.post("/workspace/task-comments/", {
         task: task.id,
         content: commentText.trim(),
@@ -121,20 +108,15 @@ export default function TaskDetailModal({
       setCommentText("");
       loadComments();
       onUpdated();
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to add comment."));
-    }
+    });
   };
 
-  const handleDeleteComment = async (commentId) => {
-    try {
+  const handleDeleteComment = (commentId) =>
+    runApi(setError, "Failed to delete comment.", async () => {
       await api.delete(`/workspace/task-comments/${commentId}/`);
       loadComments();
       onUpdated();
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to delete comment."));
-    }
-  };
+    });
 
   return (
     <div

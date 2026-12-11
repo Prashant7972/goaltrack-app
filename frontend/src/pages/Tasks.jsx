@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { CheckSquare, Columns3, List, MessageSquare, Plus, Search, Trash2 } from "lucide-react";
-import api, { getErrorMessage } from "../api";
+import api, { runApi } from "../api";
 import { useAuth } from "../context/AuthContext";
 import TaskDetailModal from "../components/TaskDetailModal";
 
@@ -56,9 +56,9 @@ export default function Tasks() {
   const [error, setError] = useState("");
   const isViewer = activeOrg?.role === "viewer";
 
-  const fetchData = async () => {
+  const fetchData = () => {
     if (!activeOrg) return;
-    try {
+    runApi(setError, "Failed to load tasks.", async () => {
       const [tRes, gRes, pRes, sRes, mRes] = await Promise.all([
         api.get(`/workspace/tasks/?organization=${activeOrg.id}`),
         api.get(`/workspace/goals/?organization=${activeOrg.id}`),
@@ -71,20 +71,17 @@ export default function Tasks() {
       setProjects(pRes.data);
       setSprints(sRes.data);
       setMembers(mRes.data);
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to load tasks."));
-    }
+    });
   };
 
   useEffect(() => {
     fetchData();
   }, [activeOrg]);
 
-  const handleCreate = async (e) => {
+  const handleCreate = (e) => {
     e.preventDefault();
     if (!activeOrg) return;
-    setError("");
-    try {
+    runApi(setError, "Failed to create issue.", async () => {
       await api.post("/workspace/tasks/", {
         ...form,
         organization: activeOrg.id,
@@ -98,9 +95,7 @@ export default function Tasks() {
       setForm(EMPTY_FORM);
       setShowCreate(false);
       fetchData();
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to create issue."));
-    }
+    });
   };
 
   const handleDropStatus = async (newStatus) => {
@@ -110,25 +105,19 @@ export default function Tasks() {
     if (!task || task.status === newStatus) return;
 
     setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, status: newStatus } : t)));
-    try {
-      await api.patch(`/workspace/tasks/${task.id}/`, { status: newStatus });
-      fetchData();
-    } catch (err) {
-      setError(getErrorMessage(err, "Could not move issue."));
-      fetchData();
-    }
+    const ok = await runApi(setError, "Could not move issue.", () =>
+      api.patch(`/workspace/tasks/${task.id}/`, { status: newStatus })
+    );
+    fetchData();
+    if (!ok) return;
   };
 
-  const handleDelete = async (id) => {
-    setError("");
-    try {
+  const handleDelete = (id) =>
+    runApi(setError, "Failed to delete issue.", async () => {
       await api.delete(`/workspace/tasks/${id}/`);
       if (selectedTaskId === id) setSelectedTaskId(null);
       fetchData();
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to delete issue."));
-    }
-  };
+    });
 
   if (!activeOrg) return <div className="card">Please select or create an organization first.</div>;
 

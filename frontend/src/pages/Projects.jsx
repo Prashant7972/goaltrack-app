@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { FolderKanban, Layers, Plus, Trash2 } from "lucide-react";
-import api, { getErrorMessage } from "../api";
+import api, { runApi } from "../api";
 import { useAuth } from "../context/AuthContext";
 
 export default function Projects() {
@@ -14,29 +14,26 @@ export default function Projects() {
   const navigate = useNavigate();
   const isViewer = activeOrg?.role === "viewer";
 
-  const fetchData = async () => {
+  const fetchData = () => {
     if (!activeOrg) return;
-    try {
+    runApi(setError, "Failed to load projects.", async () => {
       const [pRes, mRes] = await Promise.all([
         api.get(`/workspace/projects/?organization=${activeOrg.id}`),
         api.get(`/organizations/${activeOrg.id}/members/`),
       ]);
       setProjects(pRes.data);
       setMembers(mRes.data);
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to load projects."));
-    }
+    });
   };
 
   useEffect(() => {
     fetchData();
   }, [activeOrg]);
 
-  const handleCreate = async (e) => {
+  const handleCreate = (e) => {
     e.preventDefault();
     if (!activeOrg) return;
-    setError("");
-    try {
+    runApi(setError, "Could not create project.", async () => {
       await api.post("/workspace/projects/", {
         ...form,
         organization: activeOrg.id,
@@ -46,20 +43,14 @@ export default function Projects() {
       setForm({ name: "", key: "", lead: "", description: "" });
       setShowCreate(false);
       fetchData();
-    } catch (err) {
-      setError(getErrorMessage(err, "Could not create project."));
-    }
+    });
   };
 
-  const handleDelete = async (id) => {
-    setError("");
-    try {
+  const handleDelete = (id) =>
+    runApi(setError, "Could not delete project.", async () => {
       await api.delete(`/workspace/projects/${id}/`);
       fetchData();
-    } catch (err) {
-      setError(getErrorMessage(err, "Could not delete project."));
-    }
-  };
+    });
 
   if (!activeOrg) return <div className="card">Please select or create an organization first.</div>;
 

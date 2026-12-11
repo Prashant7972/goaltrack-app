@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Trash2 } from "lucide-react";
-import api, { getErrorMessage } from "../api";
+import api, { runApi } from "../api";
 import { useAuth } from "../context/AuthContext";
 
 export default function Track() {
@@ -11,29 +11,26 @@ export default function Track() {
   const [error, setError] = useState("");
   const isViewer = activeOrg?.role === "viewer";
 
-  const fetchData = async () => {
+  const fetchData = () => {
     if (!activeOrg) return;
-    try {
+    runApi(setError, "Failed to load time logs.", async () => {
       const [lRes, tRes] = await Promise.all([
         api.get(`/workspace/timelogs/?organization=${activeOrg.id}`),
         api.get(`/workspace/tasks/?organization=${activeOrg.id}`),
       ]);
       setLogs(lRes.data);
       setTasks(tRes.data);
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to load time logs."));
-    }
+    });
   };
 
   useEffect(() => {
     fetchData();
   }, [activeOrg]);
 
-  const handleSubmit = async (e) => {
+  const handleSubmit = (e) => {
     e.preventDefault();
     if (!activeOrg) return;
-    setError("");
-    try {
+    runApi(setError, "Failed to log time.", async () => {
       await api.post("/workspace/timelogs/", {
         ...form,
         organization: activeOrg.id,
@@ -41,20 +38,14 @@ export default function Track() {
       });
       setForm({ task: "", hours: "", date: new Date().toISOString().slice(0, 10), note: "" });
       fetchData();
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to log time."));
-    }
+    });
   };
 
-  const handleDelete = async (id) => {
-    setError("");
-    try {
+  const handleDelete = (id) =>
+    runApi(setError, "Failed to delete time log.", async () => {
       await api.delete(`/workspace/timelogs/${id}/`);
       fetchData();
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to delete time log."));
-    }
-  };
+    });
 
   if (!activeOrg) return <div className="card">Please select or create an organization first.</div>;
 

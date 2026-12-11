@@ -55,6 +55,11 @@ class OrgScopedViewSet(viewsets.ModelViewSet):
             raise PermissionDenied("Viewers have read-only access in this organization.")
         return membership
 
+    def perform_create(self, serializer):
+        self._verify_org_membership(serializer.validated_data["organization"], require_write=True)
+        extra = {self.creator_field: self.request.user} if getattr(self, "creator_field", None) else {}
+        serializer.save(**extra)
+
     def perform_update(self, serializer):
         self._verify_org_membership(serializer.instance.organization, require_write=True)
         new_org = serializer.validated_data.get("organization")
@@ -70,19 +75,12 @@ class OrgScopedViewSet(viewsets.ModelViewSet):
 class GoalViewSet(OrgScopedViewSet):
     queryset = Goal.objects.all().order_by("-created_at")
     serializer_class = GoalSerializer
-
-    def perform_create(self, serializer):
-        self._verify_org_membership(serializer.validated_data["organization"], require_write=True)
-        serializer.save(owner=self.request.user)
+    creator_field = "owner"
 
 
 class ProjectViewSet(OrgScopedViewSet):
     queryset = Project.objects.all()
     serializer_class = ProjectSerializer
-
-    def perform_create(self, serializer):
-        self._verify_org_membership(serializer.validated_data["organization"], require_write=True)
-        serializer.save()
 
 
 class SprintViewSet(OrgScopedViewSet):
@@ -95,10 +93,6 @@ class SprintViewSet(OrgScopedViewSet):
         if project_id:
             qs = qs.filter(project_id=parse_positive_int(project_id, "project"))
         return qs
-
-    def perform_create(self, serializer):
-        self._verify_org_membership(serializer.validated_data["organization"], require_write=True)
-        serializer.save()
 
     @action(detail=True, methods=["post"])
     def start(self, request, pk=None):
@@ -119,21 +113,10 @@ class SprintViewSet(OrgScopedViewSet):
     def complete(self, request, pk=None):
         sprint = self.get_object()
         self._verify_org_membership(sprint.organization, require_write=True)
-        next_sprint_id = request.data.get("next_sprint_id")
-        next_sprint = None
-        if next_sprint_id:
-            next_sprint = Sprint.objects.filter(
-                id=parse_positive_int(next_sprint_id, "next_sprint_id"),
-                project=sprint.project,
-            ).exclude(pk=sprint.pk).first()
-            if not next_sprint:
-                return Response({"detail": "Invalid target sprint."}, status=status.HTTP_400_BAD_REQUEST)
-
         with transaction.atomic():
             sprint.status = Sprint.STATUS_COMPLETED
             sprint.save(update_fields=["status"])
-            sprint.tasks.exclude(status="done").update(sprint=next_sprint)
-
+            sprint.tasks.exclude(status="done").update(sprint=None)
         return Response(SprintSerializer(sprint).data)
 
 
@@ -186,6 +169,7 @@ class TaskCommentViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
     serializer_class = TaskCommentSerializer
     queryset = TaskComment.objects.select_related("author", "task").all()
+    http_method_names = ["get", "post", "delete", "head", "options"]
 
     def get_queryset(self):
         user_orgs = Membership.objects.filter(user=self.request.user).values_list("organization_id", flat=True)
@@ -207,12 +191,6 @@ class TaskCommentViewSet(viewsets.ModelViewSet):
         self._verify_task_write(serializer.validated_data["task"])
         serializer.save(author=self.request.user)
 
-    def perform_update(self, serializer):
-        membership = self._verify_task_write(serializer.instance.task)
-        if serializer.instance.author_id != self.request.user.id and membership.role != Membership.ROLE_ADMIN:
-            raise PermissionDenied("You can only edit your own comments.")
-        serializer.save()
-
     def perform_destroy(self, instance):
         membership = self._verify_task_write(instance.task)
         if instance.author_id != self.request.user.id and membership.role != Membership.ROLE_ADMIN:
@@ -223,10 +201,7 @@ class TaskCommentViewSet(viewsets.ModelViewSet):
 class ChatGroupViewSet(OrgScopedViewSet):
     queryset = ChatGroup.objects.all()
     serializer_class = ChatGroupSerializer
-
-    def perform_create(self, serializer):
-        self._verify_org_membership(serializer.validated_data["organization"], require_write=True)
-        serializer.save(created_by=self.request.user)
+    creator_field = "created_by"
 
     def perform_destroy(self, instance):
         membership = self._verify_org_membership(instance.organization, require_write=True)
@@ -238,6 +213,8 @@ class ChatGroupViewSet(OrgScopedViewSet):
 class MessageViewSet(OrgScopedViewSet):
     queryset = Message.objects.select_related("sender").all()
     serializer_class = MessageSerializer
+    creator_field = "sender"
+    http_method_names = ["get", "post", "delete", "head", "options"]
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -247,16 +224,6 @@ class MessageViewSet(OrgScopedViewSet):
         elif group_id:
             qs = qs.filter(group_id=parse_positive_int(group_id, "group"))
         return qs
-
-    def perform_create(self, serializer):
-        self._verify_org_membership(serializer.validated_data["organization"], require_write=True)
-        serializer.save(sender=self.request.user)
-
-    def perform_update(self, serializer):
-        membership = self._verify_org_membership(serializer.instance.organization, require_write=True)
-        if serializer.instance.sender_id != self.request.user.id and membership.role != Membership.ROLE_ADMIN:
-            raise PermissionDenied("You can only edit your own messages.")
-        super().perform_update(serializer)
 
     def perform_destroy(self, instance):
         membership = self._verify_org_membership(instance.organization, require_write=True)
@@ -278,19 +245,13 @@ class MessageViewSet(OrgScopedViewSet):
 class CalendarEventViewSet(OrgScopedViewSet):
     queryset = CalendarEvent.objects.all()
     serializer_class = CalendarEventSerializer
-
-    def perform_create(self, serializer):
-        self._verify_org_membership(serializer.validated_data["organization"], require_write=True)
-        serializer.save(created_by=self.request.user)
+    creator_field = "created_by"
 
 
 class TimeLogViewSet(OrgScopedViewSet):
     queryset = TimeLog.objects.select_related("user", "goal", "task").all()
     serializer_class = TimeLogSerializer
-
-    def perform_create(self, serializer):
-        self._verify_org_membership(serializer.validated_data["organization"], require_write=True)
-        serializer.save(user=self.request.user)
+    creator_field = "user"
 
 
 class WorkspaceAnalyticsView(APIView):

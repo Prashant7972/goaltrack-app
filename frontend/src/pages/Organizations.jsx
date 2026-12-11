@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Building2, Check, Copy, LogOut, Plus, Settings, Trash2, Users, X } from "lucide-react";
-import api, { getErrorMessage } from "../api";
+import api, { runApi } from "../api";
 import { useAuth } from "../context/AuthContext";
+import UserAvatar from "../components/UserAvatar";
 
 export default function Organizations() {
   const { user, activeOrg, refreshOrgs, selectOrg, logout } = useAuth();
@@ -18,14 +19,11 @@ export default function Organizations() {
   const [success, setSuccess] = useState("");
   const navigate = useNavigate();
 
-  const fetchPortal = async () => {
-    try {
+  const fetchPortal = () =>
+    runApi(setError, "Failed to load organizations.", async () => {
       const res = await api.get("/organizations/portal/");
       setPortalOrgs(res.data);
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to load organizations."));
-    }
-  };
+    });
 
   useEffect(() => {
     fetchPortal();
@@ -36,106 +34,78 @@ export default function Organizations() {
     navigate("/dashboard");
   };
 
-  const handleCreate = async (e) => {
+  const handleCreate = (e) => {
     e.preventDefault();
-    setError("");
     setSuccess("");
-    try {
+    runApi(setError, "Could not create organization.", async () => {
       const res = await api.post("/organizations/", { name, description });
-      const freshList = await refreshOrgs();
+      await refreshOrgs();
       await fetchPortal();
-      selectOrg(res.data, freshList);
+      selectOrg(res.data);
       setName("");
       setDescription("");
       setShowCreate(false);
       setSuccess(`Organization "${res.data.name}" created!`);
-    } catch (err) {
-      setError(getErrorMessage(err, "Could not create organization."));
-    }
+    });
   };
 
-  const handleJoinCode = async (e) => {
+  const handleJoinCode = (e) => {
     e.preventDefault();
-    setError("");
     setSuccess("");
-    try {
+    runApi(setError, "Could not join organization.", async () => {
       const res = await api.post("/organizations/join/", { invite_code: inviteCode.trim() });
-      const freshList = await refreshOrgs();
+      await refreshOrgs();
       await fetchPortal();
-      selectOrg(res.data, freshList);
+      selectOrg(res.data);
       setInviteCode("");
       setShowCreate(false);
       setSuccess(`Joined "${res.data.name}"!`);
-    } catch (err) {
-      setError(getErrorMessage(err, "Could not join organization."));
-    }
+    });
   };
 
-  const handleApply = async (orgId) => {
-    setError("");
+  const handleApply = (orgId) => {
     setSuccess("");
-    try {
+    runApi(setError, "Could not apply.", async () => {
       await api.post(`/organizations/${orgId}/apply/`);
       await fetchPortal();
       setSuccess("Application submitted! Waiting for admin approval.");
-    } catch (err) {
-      setError(getErrorMessage(err, "Could not apply."));
-    }
+    });
   };
 
-  const openManage = async (org) => {
+  const openManage = (org) => {
     setManagingOrg(org);
-    setError("");
-    try {
+    runApi(setError, "Could not load organization details.", async () => {
       const [mRes, rRes] = await Promise.all([
         api.get(`/organizations/${org.id}/members/`),
         api.get(`/organizations/${org.id}/requests/`),
       ]);
       setMembers(mRes.data);
       setRequests(rRes.data);
-    } catch (err) {
-      setError(getErrorMessage(err, "Could not load organization details."));
-    }
+    });
   };
 
-  const handleRequestAction = async (reqId, action) => {
-    try {
+  const handleRequestAction = (reqId, action) =>
+    runApi(setError, `Could not ${action} request.`, async () => {
       await api.post(`/organizations/${managingOrg.id}/requests/${reqId}/${action}/`);
       await openManage(managingOrg);
       await fetchPortal();
       await refreshOrgs();
-    } catch (err) {
-      setError(getErrorMessage(err, `Could not ${action} request.`));
-    }
-  };
+    });
 
-  const handleRoleChange = async (membershipId, role) => {
-    try {
+  const handleRoleChange = (membershipId, role) =>
+    runApi(setError, "Could not update role.", async () => {
       await api.patch(`/organizations/${managingOrg.id}/members/${membershipId}/`, { role });
       await openManage(managingOrg);
       await refreshOrgs();
-    } catch (err) {
-      setError(getErrorMessage(err, "Could not update role."));
-    }
-  };
+    });
 
-  const handleRemoveMember = async (membershipId) => {
-    try {
+  const handleRemoveMember = (membershipId) =>
+    runApi(setError, "Could not remove member.", async () => {
       await api.delete(`/organizations/${managingOrg.id}/members/${membershipId}/remove/`);
       await openManage(managingOrg);
       await fetchPortal();
       await refreshOrgs();
-    } catch (err) {
-      setError(getErrorMessage(err, "Could not remove member."));
-    }
-  };
-
-  const initials = (user?.full_name || user?.email || "U")
-    .split(" ")
-    .map((p) => p[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
+    });
 
   return (
     <div style={{ minHeight: "100vh", background: "#f8fafc" }}>
@@ -156,28 +126,7 @@ export default function Organizations() {
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "0.55rem" }}>
-            <div
-              style={{
-                width: "32px",
-                height: "32px",
-                borderRadius: "50%",
-                background: "#dbeafe",
-                color: "#1e40af",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontWeight: 700,
-                fontSize: "0.78rem",
-              }}
-            >
-              {initials}
-            </div>
-            <div style={{ lineHeight: 1.2 }}>
-              <div style={{ fontSize: "0.82rem", fontWeight: 600 }}>{user?.full_name}</div>
-              <div style={{ fontSize: "0.72rem", color: "#64748b" }}>{user?.email}</div>
-            </div>
-          </div>
+          <UserAvatar user={user} size="32px" fontSize="0.78rem" />
           <button
             className="btn btn-danger"
             style={{ padding: "0.4rem 0.75rem", fontSize: "0.82rem" }}

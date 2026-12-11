@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
-import api, { getErrorMessage } from "../api";
+import api, { runApi } from "../api";
 import { useAuth } from "../context/AuthContext";
 
 export default function CalendarPage() {
@@ -16,9 +16,9 @@ export default function CalendarPage() {
   });
   const isViewer = activeOrg?.role === "viewer";
 
-  const fetchCalendarData = async () => {
+  const fetchCalendarData = () => {
     if (!activeOrg) return;
-    try {
+    runApi(setError, "Failed to load calendar.", async () => {
       const q = `?organization=${activeOrg.id}`;
       const [evRes, gRes, tRes] = await Promise.all([
         api.get(`/workspace/events/${q}`),
@@ -28,20 +28,17 @@ export default function CalendarPage() {
       setEvents(evRes.data);
       setGoals(gRes.data);
       setTasks(tRes.data);
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to load calendar."));
-    }
+    });
   };
 
   useEffect(() => {
     fetchCalendarData();
   }, [activeOrg]);
 
-  const handleSubmit = async (e) => {
+  const handleSubmit = (e) => {
     e.preventDefault();
     if (!activeOrg) return;
-    setError("");
-    try {
+    runApi(setError, "Failed to add event.", async () => {
       await api.post("/workspace/events/", {
         ...form,
         organization: activeOrg.id,
@@ -49,20 +46,14 @@ export default function CalendarPage() {
       });
       setForm({ title: "", event_date: "", start_time: "", description: "" });
       fetchCalendarData();
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to add event."));
-    }
+    });
   };
 
-  const handleDelete = async (id) => {
-    setError("");
-    try {
+  const handleDelete = (id) =>
+    runApi(setError, "Failed to delete event.", async () => {
       await api.delete(`/workspace/events/${id}/`);
       fetchCalendarData();
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to delete event."));
-    }
-  };
+    });
 
   if (!activeOrg) return <div className="card">Please select or create an organization first.</div>;
 

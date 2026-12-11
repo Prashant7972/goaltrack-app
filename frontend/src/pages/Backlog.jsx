@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { CheckCircle2, Play, Plus } from "lucide-react";
-import api, { getErrorMessage } from "../api";
+import api, { runApi } from "../api";
 import { useAuth } from "../context/AuthContext";
 import TaskDetailModal from "../components/TaskDetailModal";
 
@@ -21,9 +21,9 @@ export default function Backlog() {
   const [error, setError] = useState("");
   const isViewer = activeOrg?.role === "viewer";
 
-  const fetchAll = async (projIdOverride = selectedProjectId) => {
+  const fetchAll = (projIdOverride = selectedProjectId) => {
     if (!activeOrg) return;
-    try {
+    runApi(setError, "Failed to load backlog.", async () => {
       const [pRes, gRes, mRes] = await Promise.all([
         api.get(`/workspace/projects/?organization=${activeOrg.id}`),
         api.get(`/workspace/goals/?organization=${activeOrg.id}`),
@@ -56,9 +56,7 @@ export default function Backlog() {
         setSprints([]);
         setTasks(tRes.data);
       }
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to load backlog."));
-    }
+    });
   };
 
   useEffect(() => {
@@ -72,11 +70,10 @@ export default function Backlog() {
     fetchAll(pid);
   };
 
-  const handleCreateSprint = async (e) => {
+  const handleCreateSprint = (e) => {
     e.preventDefault();
     if (!selectedProjectId) return;
-    setError("");
-    try {
+    runApi(setError, "Could not create sprint.", async () => {
       await api.post("/workspace/sprints/", {
         ...sprintForm,
         organization: activeOrg.id,
@@ -87,38 +84,27 @@ export default function Backlog() {
       setSprintForm({ name: "", goal: "", start_date: "", end_date: "" });
       setShowSprintForm(false);
       fetchAll();
-    } catch (err) {
-      setError(getErrorMessage(err, "Could not create sprint."));
-    }
+    });
   };
 
-  const handleSprintAction = async (sprintId, action) => {
-    setError("");
-    try {
+  const handleSprintAction = (sprintId, action) =>
+    runApi(setError, `Could not ${action} sprint.`, async () => {
       await api.post(`/workspace/sprints/${sprintId}/${action}/`);
       fetchAll();
-    } catch (err) {
-      setError(getErrorMessage(err, `Could not ${action} sprint.`));
-    }
-  };
+    });
 
-  const handleMoveSprint = async (taskId, sprintValue) => {
-    setError("");
-    try {
+  const handleMoveSprint = (taskId, sprintValue) =>
+    runApi(setError, "Could not move issue.", async () => {
       await api.patch(`/workspace/tasks/${taskId}/`, {
         sprint: sprintValue ? Number(sprintValue) : null,
       });
       fetchAll();
-    } catch (err) {
-      setError(getErrorMessage(err, "Could not move issue."));
-    }
-  };
+    });
 
-  const handleQuickBacklogAdd = async (e) => {
+  const handleQuickBacklogAdd = (e) => {
     e.preventDefault();
     if (!quickTitle.trim() || !selectedProjectId) return;
-    setError("");
-    try {
+    runApi(setError, "Could not add issue to backlog.", async () => {
       await api.post("/workspace/tasks/", {
         organization: activeOrg.id,
         project: Number(selectedProjectId),
@@ -130,20 +116,15 @@ export default function Backlog() {
       });
       setQuickTitle("");
       fetchAll();
-    } catch (err) {
-      setError(getErrorMessage(err, "Could not add issue to backlog."));
-    }
+    });
   };
 
-  const handleDeleteTask = async (id) => {
-    try {
+  const handleDeleteTask = (id) =>
+    runApi(setError, "Could not delete issue.", async () => {
       await api.delete(`/workspace/tasks/${id}/`);
       if (selectedTaskId === id) setSelectedTaskId(null);
       fetchAll();
-    } catch (err) {
-      setError(getErrorMessage(err, "Could not delete issue."));
-    }
-  };
+    });
 
   if (!activeOrg) return <div className="card">Please select or create an organization first.</div>;
 

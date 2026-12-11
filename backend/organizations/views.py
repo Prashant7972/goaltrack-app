@@ -66,28 +66,25 @@ class OrganizationViewSet(viewsets.ModelViewSet):
         pending = org.join_requests.filter(status=JoinRequest.STATUS_PENDING).select_related("user")
         return Response(JoinRequestSerializer(pending, many=True).data)
 
-    @action(detail=True, methods=["post"], url_path="requests/(?P<req_id>[^/.]+)/approve")
-    def approve_request(self, request, pk=None, req_id=None):
+    def _resolve_request(self, req_id, approve):
         org = self.get_object()
         self._require_admin(org)
         jr = org.join_requests.filter(id=req_id, status=JoinRequest.STATUS_PENDING).first()
         if not jr:
             return Response({"detail": "Join request not found."}, status=status.HTTP_404_NOT_FOUND)
-        jr.status = JoinRequest.STATUS_APPROVED
+        jr.status = JoinRequest.STATUS_APPROVED if approve else JoinRequest.STATUS_REJECTED
         jr.save(update_fields=["status"])
-        Membership.objects.get_or_create(organization=org, user=jr.user, defaults={"role": Membership.ROLE_MEMBER})
-        return Response({"detail": "Member approved."})
+        if approve:
+            Membership.objects.get_or_create(organization=org, user=jr.user, defaults={"role": Membership.ROLE_MEMBER})
+        return Response({"detail": "Member approved." if approve else "Request rejected."})
+
+    @action(detail=True, methods=["post"], url_path="requests/(?P<req_id>[^/.]+)/approve")
+    def approve_request(self, request, pk=None, req_id=None):
+        return self._resolve_request(req_id, approve=True)
 
     @action(detail=True, methods=["post"], url_path="requests/(?P<req_id>[^/.]+)/reject")
     def reject_request(self, request, pk=None, req_id=None):
-        org = self.get_object()
-        self._require_admin(org)
-        jr = org.join_requests.filter(id=req_id, status=JoinRequest.STATUS_PENDING).first()
-        if not jr:
-            return Response({"detail": "Join request not found."}, status=status.HTTP_404_NOT_FOUND)
-        jr.status = JoinRequest.STATUS_REJECTED
-        jr.save(update_fields=["status"])
-        return Response({"detail": "Request rejected."})
+        return self._resolve_request(req_id, approve=False)
 
     @action(detail=False, methods=["post"])
     def join(self, request):

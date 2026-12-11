@@ -1,48 +1,60 @@
-import axios from "axios";
-
 export const API_ORIGIN = import.meta.env.VITE_API_ORIGIN || "http://127.0.0.1:8000";
 export const WS_ORIGIN = API_ORIGIN.replace(/^http/, "ws");
 
-const api = axios.create({
-  baseURL: `${API_ORIGIN}/api`,
-});
-
-api.interceptors.request.use((config) => {
+async function request(method, path, body, retried = false) {
+  const headers = {};
   const token = localStorage.getItem("access_token");
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
-});
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
 
-api.interceptors.response.use(
-  (res) => res,
-  async (err) => {
-    const originalRequest = err.config;
-    if (
-      err.response?.status === 401 &&
-      !originalRequest?._retry &&
-      !originalRequest?.url?.includes("/auth/")
-    ) {
-      const refresh = localStorage.getItem("refresh_token");
-      if (refresh) {
-        originalRequest._retry = true;
-        try {
-          const res = await axios.post(`${API_ORIGIN}/api/auth/token/refresh/`, { refresh });
-          localStorage.setItem("access_token", res.data.access);
-          originalRequest.headers.Authorization = `Bearer ${res.data.access}`;
-          return api(originalRequest);
-        } catch {
-          // Refresh failed; fall through to logout
-        }
+  const res = await fetch(`${API_ORIGIN}/api${path}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+
+  if (res.status === 401 && !retried && !path.includes("/auth/")) {
+    const refresh = localStorage.getItem("refresh_token");
+    if (refresh) {
+      const refRes = await fetch(`${API_ORIGIN}/api/auth/token/refresh/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh }),
+      });
+      if (refRes.ok) {
+        const refData = await refRes.json();
+        localStorage.setItem("access_token", refData.access);
+        return request(method, path, body, true);
       }
-      localStorage.removeItem("access_token");
-      localStorage.removeItem("refresh_token");
-      window.location.href = "/login";
     }
-    return Promise.reject(err);
+    localStorage.removeItem("access_token");
+    localStorage.removeItem("refresh_token");
+    window.location.href = "/login";
   }
-);
+
+  const text = await res.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = { detail: text };
+  }
+
+  if (!res.ok) {
+    const err = new Error(data?.detail || "Request failed");
+    err.response = { status: res.status, data };
+    throw err;
+  }
+
+  return { data };
+}
+
+const api = {
+  get: (path) => request("GET", path),
+  post: (path, body) => request("POST", path, body),
+  patch: (path, body) => request("PATCH", path, body),
+  delete: (path) => request("DELETE", path),
+};
 
 export function getErrorMessage(err, fallback = "Something went wrong.") {
   const data = err?.response?.data;
@@ -52,6 +64,16 @@ export function getErrorMessage(err, fallback = "Something went wrong.") {
   if (firstKey && Array.isArray(data[firstKey])) return `${firstKey}: ${data[firstKey][0]}`;
   if (firstKey && typeof data[firstKey] === "string") return data[firstKey];
   return fallback;
+}
+
+export async function runApi(setError, fallback, fn) {
+  setError("");
+  try {
+    return await fn();
+  } catch (err) {
+    setError(getErrorMessage(err, fallback));
+    return null;
+  }
 }
 
 export default api;

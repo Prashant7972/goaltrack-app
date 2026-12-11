@@ -16,7 +16,7 @@ class AuditSecurityAndFlowTests(APITestCase):
     def test_case_insensitive_signup_otp_and_login(self):
         res = self.client.post(
             "/api/auth/signup/",
-            {"email": "TestUser@Example.COM", "full_name": "Test User", "password": "secret123"},
+            {"email": "TestUser@Example.COM", "full_name": "Test User", "password": "GoalTrack!2026"},
         )
         self.assertEqual(res.status_code, status.HTTP_201_CREATED)
         self.assertEqual(len(mail.outbox), 1)
@@ -31,26 +31,26 @@ class AuditSecurityAndFlowTests(APITestCase):
 
         login_res = self.client.post(
             "/api/auth/login/",
-            {"email": "TESTUSER@example.com", "password": "secret123"},
+            {"email": "TESTUSER@example.com", "password": "GoalTrack!2026"},
         )
         self.assertEqual(login_res.status_code, status.HTTP_200_OK)
 
     def test_unverified_resignup_resends_otp(self):
         self.client.post(
             "/api/auth/signup/",
-            {"email": "new@example.com", "full_name": "First", "password": "secret123"},
+            {"email": "new@example.com", "full_name": "First", "password": "GoalTrack!2026"},
         )
         res = self.client.post(
             "/api/auth/signup/",
-            {"email": "new@example.com", "full_name": "Updated", "password": "secret123"},
+            {"email": "new@example.com", "full_name": "Updated", "password": "GoalTrack!2026"},
         )
         self.assertEqual(res.status_code, status.HTTP_201_CREATED)
         self.assertEqual(User.objects.filter(email="new@example.com").count(), 1)
         self.assertEqual(User.objects.get(email="new@example.com").full_name, "Updated")
 
     def test_rbac_viewer_cannot_mutate_and_cross_org_rejected(self):
-        admin = User.objects.create_user(email="admin@example.com", full_name="Admin", password="pw", is_verified=True)
-        viewer = User.objects.create_user(email="viewer@example.com", full_name="Viewer", password="pw", is_verified=True)
+        admin = User.objects.create_user(email="admin@example.com", full_name="Admin", password="GoalTrack!2026", is_verified=True)
+        viewer = User.objects.create_user(email="viewer@example.com", full_name="Viewer", password="GoalTrack!2026", is_verified=True)
 
         org_a = Organization.objects.create(name="Org A", created_by=admin)
         org_b = Organization.objects.create(name="Org B", created_by=admin)
@@ -75,8 +75,8 @@ class AuditSecurityAndFlowTests(APITestCase):
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_message_ownership_enforced(self):
-        admin = User.objects.create_user(email="a@example.com", full_name="A", password="pw", is_verified=True)
-        member = User.objects.create_user(email="m@example.com", full_name="M", password="pw", is_verified=True)
+        admin = User.objects.create_user(email="a@example.com", full_name="A", password="GoalTrack!2026", is_verified=True)
+        member = User.objects.create_user(email="m@example.com", full_name="M", password="GoalTrack!2026", is_verified=True)
         org = Organization.objects.create(name="Org", created_by=admin)
         Membership.objects.create(organization=org, user=admin, role=Membership.ROLE_ADMIN)
         Membership.objects.create(organization=org, user=member, role=Membership.ROLE_MEMBER)
@@ -87,8 +87,8 @@ class AuditSecurityAndFlowTests(APITestCase):
         self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_portal_hides_invite_code_from_non_members_and_join_clears_pending(self):
-        owner = User.objects.create_user(email="o@example.com", full_name="O", password="pw", is_verified=True)
-        outsider = User.objects.create_user(email="x@example.com", full_name="X", password="pw", is_verified=True)
+        owner = User.objects.create_user(email="o@example.com", full_name="O", password="GoalTrack!2026", is_verified=True)
+        outsider = User.objects.create_user(email="x@example.com", full_name="X", password="GoalTrack!2026", is_verified=True)
         org = Organization.objects.create(name="Secret Org", created_by=owner)
         Membership.objects.create(organization=org, user=owner, role=Membership.ROLE_ADMIN)
 
@@ -107,7 +107,7 @@ class AuditSecurityAndFlowTests(APITestCase):
         self.assertEqual(JoinRequest.objects.get(organization=org, user=outsider).status, JoinRequest.STATUS_APPROVED)
 
     def test_invalid_query_params_return_400_and_goal_task_analytics(self):
-        user = User.objects.create_user(email="u@example.com", full_name="U", password="pw", is_verified=True)
+        user = User.objects.create_user(email="u@example.com", full_name="U", password="GoalTrack!2026", is_verified=True)
         org = Organization.objects.create(name="Org", created_by=user)
         Membership.objects.create(organization=org, user=user, role=Membership.ROLE_ADMIN)
         goal = Goal.objects.create(organization=org, owner=user, title="Launch")
@@ -127,10 +127,10 @@ class AuditSecurityAndFlowTests(APITestCase):
         from asgiref.sync import sync_to_async
 
         u1 = await sync_to_async(User.objects.create_user)(
-            email="ws1@example.com", full_name="WS1", password="pw", is_verified=True
+            email="ws1@example.com", full_name="WS1", password="GoalTrack!2026", is_verified=True
         )
         u2 = await sync_to_async(User.objects.create_user)(
-            email="ws2@example.com", full_name="WS2", password="pw", is_verified=True
+            email="ws2@example.com", full_name="WS2", password="GoalTrack!2026", is_verified=True
         )
         org1 = await sync_to_async(Organization.objects.create)(name="WS Org 1", created_by=u1)
         org2 = await sync_to_async(Organization.objects.create)(name="WS Org 2", created_by=u2)
@@ -157,8 +157,8 @@ class AuditSecurityAndFlowTests(APITestCase):
         await comm_member.disconnect()
 
     def test_jira_subtasks_comments_and_in_review_status(self):
-        user = User.objects.create_user(email="dev@example.com", full_name="Dev", password="pw", is_verified=True)
-        viewer = User.objects.create_user(email="view@example.com", full_name="View", password="pw", is_verified=True)
+        user = User.objects.create_user(email="dev@example.com", full_name="Dev", password="GoalTrack!2026", is_verified=True)
+        viewer = User.objects.create_user(email="view@example.com", full_name="View", password="GoalTrack!2026", is_verified=True)
         org = Organization.objects.create(name="Eng", created_by=user)
         Membership.objects.create(organization=org, user=user, role=Membership.ROLE_MEMBER)
         Membership.objects.create(organization=org, user=viewer, role=Membership.ROLE_VIEWER)
@@ -192,7 +192,7 @@ class AuditSecurityAndFlowTests(APITestCase):
         self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_projects_issue_keys_and_sprint_lifecycle(self):
-        user = User.objects.create_user(email="pm@example.com", full_name="PM", password="pw", is_verified=True)
+        user = User.objects.create_user(email="pm@example.com", full_name="PM", password="GoalTrack!2026", is_verified=True)
         org = Organization.objects.create(name="Product Org", created_by=user)
         Membership.objects.create(organization=org, user=user, role=Membership.ROLE_ADMIN)
         self.client.force_authenticate(user=user)
@@ -237,3 +237,11 @@ class AuditSecurityAndFlowTests(APITestCase):
         self.assertEqual(comp_res.status_code, status.HTTP_200_OK)
         self.assertEqual(Task.objects.get(id=t1.data["id"]).sprint_id, s1_id)
         self.assertIsNone(Task.objects.get(id=t2.data["id"]).sprint_id)
+
+    def test_weak_password_rejected_on_signup(self):
+        res = self.client.post(
+            "/api/auth/signup/",
+            {"email": "weak@example.com", "full_name": "Weak", "password": "password"},
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("password", res.data)

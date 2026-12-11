@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronUp, Edit3, Trash2 } from "lucide-react";
-import api, { getErrorMessage } from "../api";
+import api, { runApi } from "../api";
 import { useAuth } from "../context/AuthContext";
 
 export default function Goals() {
@@ -13,30 +13,27 @@ export default function Goals() {
   const [error, setError] = useState("");
   const isViewer = activeOrg?.role === "viewer";
 
-  const fetchGoals = async () => {
+  const fetchGoals = () => {
     if (!activeOrg) return;
-    try {
+    runApi(setError, "Failed to load goals.", async () => {
       const [gRes, tRes] = await Promise.all([
         api.get(`/workspace/goals/?organization=${activeOrg.id}`),
         api.get(`/workspace/tasks/?organization=${activeOrg.id}`),
       ]);
       setGoals(gRes.data);
       setTasks(tRes.data);
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to load goals."));
-    }
+    });
   };
 
   useEffect(() => {
     fetchGoals();
   }, [activeOrg]);
 
-  const handleSubmit = async (e) => {
+  const handleSubmit = (e) => {
     e.preventDefault();
     if (!activeOrg) return;
-    setError("");
     const payload = { ...form, organization: activeOrg.id, target_date: form.target_date || null };
-    try {
+    runApi(setError, "Failed to save goal.", async () => {
       if (editingId) {
         await api.patch(`/workspace/goals/${editingId}/`, payload);
         setEditingId(null);
@@ -45,9 +42,7 @@ export default function Goals() {
       }
       setForm({ title: "", description: "", status: "planned", progress: 0, target_date: "" });
       fetchGoals();
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to save goal."));
-    }
+    });
   };
 
   const handleEdit = (g) => {
@@ -61,15 +56,11 @@ export default function Goals() {
     });
   };
 
-  const handleDelete = async (id) => {
-    setError("");
-    try {
+  const handleDelete = (id) =>
+    runApi(setError, "Failed to delete goal.", async () => {
       await api.delete(`/workspace/goals/${id}/`);
       fetchGoals();
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to delete goal."));
-    }
-  };
+    });
 
   if (!activeOrg) return <div className="card">Please select or create an organization first.</div>;
 

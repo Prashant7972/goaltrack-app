@@ -14,17 +14,11 @@ import Messages from "./pages/Messages";
 import CalendarPage from "./pages/CalendarPage";
 import Track from "./pages/Track";
 
-function ProtectedRoute({ children }) {
+function AuthGate({ requireAuth = true, children }) {
   const { user, loading } = useAuth();
   if (loading) return <div style={{ padding: "2rem" }}>Loading...</div>;
-  if (!user) return <Navigate to="/login" replace />;
-  return children;
-}
-
-function PublicRoute({ children }) {
-  const { user, loading } = useAuth();
-  if (loading) return <div style={{ padding: "2rem" }}>Loading...</div>;
-  if (user) return <Navigate to="/organizations" replace />;
+  if (requireAuth && !user) return <Navigate to="/login" replace />;
+  if (!requireAuth && user) return <Navigate to="/organizations" replace />;
   return children;
 }
 
@@ -33,27 +27,12 @@ export default function App() {
     <AuthProvider>
       <BrowserRouter>
         <Routes>
-          <Route path="/login" element={<PublicRoute><Login /></PublicRoute>} />
-          <Route path="/signup" element={<PublicRoute><Signup /></PublicRoute>} />
-          <Route path="/verify-otp" element={<PublicRoute><VerifyOTP /></PublicRoute>} />
+          <Route path="/login" element={<AuthGate requireAuth={false}><Login /></AuthGate>} />
+          <Route path="/signup" element={<AuthGate requireAuth={false}><Signup /></AuthGate>} />
+          <Route path="/verify-otp" element={<AuthGate requireAuth={false}><VerifyOTP /></AuthGate>} />
+          <Route path="/organizations" element={<AuthGate><Organizations /></AuthGate>} />
 
-          <Route
-            path="/organizations"
-            element={
-              <ProtectedRoute>
-                <Organizations />
-              </ProtectedRoute>
-            }
-          />
-
-          <Route
-            path="/"
-            element={
-              <ProtectedRoute>
-                <Layout />
-              </ProtectedRoute>
-            }
-          >
+          <Route path="/" element={<AuthGate><Layout /></AuthGate>}>
             <Route index element={<Navigate to="/organizations" replace />} />
             <Route path="dashboard" element={<Dashboard />} />
             <Route path="projects" element={<Projects />} />

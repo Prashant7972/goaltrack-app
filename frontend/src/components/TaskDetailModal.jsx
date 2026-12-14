@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CheckSquare, MessageSquare, Plus, Send, Trash2, X } from "lucide-react";
+import { CheckSquare, History, MessageSquare, Plus, Send, Trash2, X } from "lucide-react";
 import api, { runApi } from "../api";
 
 export default function TaskDetailModal({
@@ -28,9 +28,11 @@ export default function TaskDetailModal({
     assignee: task.assignee || "",
     duration_hours: task.duration_hours || "1.0",
     story_points: task.story_points ?? "",
+    labels: task.labels || "",
     due_date: task.due_date || "",
   });
   const [comments, setComments] = useState([]);
+  const [activities, setActivities] = useState([]);
   const [commentText, setCommentText] = useState("");
   const [subtaskTitle, setSubtaskTitle] = useState("");
   const [saving, setSaving] = useState(false);
@@ -38,14 +40,18 @@ export default function TaskDetailModal({
 
   const subtasks = allTasks.filter((t) => t.parent === task.id);
 
-  const loadComments = () =>
-    runApi(setError, "Failed to load comments.", async () => {
-      const res = await api.get(`/workspace/task-comments/?task=${task.id}`);
-      setComments(res.data);
+  const loadDetails = () =>
+    runApi(setError, "Failed to load issue details.", async () => {
+      const [cRes, aRes] = await Promise.all([
+        api.get(`/workspace/task-comments/?task=${task.id}`),
+        api.get(`/workspace/task-activities/?task=${task.id}`),
+      ]);
+      setComments(cRes.data);
+      setActivities(aRes.data);
     });
 
   useEffect(() => {
-    loadComments();
+    loadDetails();
   }, [task.id]);
 
   const handleSave = async (e) => {
@@ -62,6 +68,7 @@ export default function TaskDetailModal({
         due_date: form.due_date || null,
       });
       await onUpdated();
+      await loadDetails();
     });
     setSaving(false);
   };
@@ -84,6 +91,7 @@ export default function TaskDetailModal({
       });
       setSubtaskTitle("");
       await onUpdated();
+      await loadDetails();
     });
   };
 
@@ -94,6 +102,7 @@ export default function TaskDetailModal({
         status: sub.status === "done" ? "todo" : "done",
       });
       await onUpdated();
+      await loadDetails();
     });
   };
 
@@ -106,7 +115,7 @@ export default function TaskDetailModal({
         content: commentText.trim(),
       });
       setCommentText("");
-      loadComments();
+      loadDetails();
       onUpdated();
     });
   };
@@ -114,7 +123,7 @@ export default function TaskDetailModal({
   const handleDeleteComment = (commentId) =>
     runApi(setError, "Failed to delete comment.", async () => {
       await api.delete(`/workspace/task-comments/${commentId}/`);
-      loadComments();
+      loadDetails();
       onUpdated();
     });
 
@@ -297,6 +306,19 @@ export default function TaskDetailModal({
                 </div>
               )}
             </div>
+            <div style={{ marginTop: "1.5rem", paddingTop: "1rem", borderTop: "1px solid var(--slate-200)" }}>
+              <h4 style={{ display: "flex", alignItems: "center", gap: "0.4rem", color: "var(--blue-900)", marginBottom: "0.65rem" }}>
+                <History size={16} /> Activity ({activities.length})
+              </h4>
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem", maxHeight: "150px", overflowY: "auto", fontSize: "0.82rem", color: "#475569" }}>
+                {activities.map((a) => (
+                  <div key={a.id} style={{ padding: "0.35rem 0.5rem", background: "#f8fafc", borderRadius: "6px" }}>
+                    <strong>{a.actor_name}</strong> {a.description}
+                  </div>
+                ))}
+                {activities.length === 0 && <div style={{ color: "#64748b" }}>No activity recorded yet.</div>}
+              </div>
+            </div>
           </div>
 
           <div style={{ background: "#f8fafc", padding: "1rem", borderRadius: "10px", border: "1px solid #e2e8f0", height: "fit-content" }}>
@@ -383,6 +405,16 @@ export default function TaskDetailModal({
                 <label>Story Pts</label>
                 <input type="number" min="0" className="form-control" value={form.story_points} onChange={(e) => setForm({ ...form, story_points: e.target.value })} disabled={isViewer} />
               </div>
+            </div>
+            <div className="form-group">
+              <label>Labels (comma-separated)</label>
+              <input
+                className="form-control"
+                value={form.labels}
+                onChange={(e) => setForm({ ...form, labels: e.target.value })}
+                placeholder="frontend, urgent"
+                disabled={isViewer}
+              />
             </div>
             <div className="form-group">
               <label>Due Date</label>

@@ -12,11 +12,50 @@ from .models import ChatGroup, Message
 User = get_user_model()
 
 
-class OrgChatConsumer(AsyncWebsocketConsumer):
-    async def connect(self):
+class OrgWsMixin:
+    async def _authenticate(self):
         self.org_id = int(self.scope["url_route"]["kwargs"]["org_id"])
         query = parse_qs(self.scope["query_string"].decode())
         token = (query.get("token") or [None])[0]
+        if not token:
+            await self.close(code=4001)
+            return None, None, query
+
+        user = await self._get_user_from_token(token)
+        if not user:
+            await self.close(code=4001)
+            return None, None, query
+
+        membership = await self._get_membership(user.id, self.org_id)
+        if not membership:
+            await self.close(code=4003)
+            return None, None, query
+
+        return user, membership, query
+
+    async def disconnect(self, close_code):
+        if hasattr(self, "room_group_name"):
+            await self.channel_layer.group_discard(self.room_group_name, self.channel_name)
+
+    @database_sync_to_async
+    def _get_user_from_token(self, token):
+        try:
+            validated = AccessToken(token)
+            return User.objects.get(id=validated["user_id"], is_active=True, is_verified=True)
+        except Exception:
+            return None
+
+    @database_sync_to_async
+    def _get_membership(self, user_id, org_id):
+        return Membership.objects.filter(user_id=user_id, organization_id=org_id).first()
+
+
+class OrgChatConsumer(OrgWsMixin, AsyncWebsocketConsumer):
+    async def connect(self):
+        user, membership, query = await self._authenticate()
+        if not user:
+            return
+
         group_param = (query.get("group") or ["general"])[0]
         if group_param == "general":
             self.group_id = None
@@ -26,35 +65,15 @@ class OrgChatConsumer(AsyncWebsocketConsumer):
             await self.close(code=4004)
             return
 
-        if not token:
-            await self.close(code=4001)
+        if self.group_id is not None and not await self._group_belongs_to_org(self.group_id, self.org_id):
+            await self.close(code=4004)
             return
-
-        user = await self._get_user_from_token(token)
-        if not user:
-            await self.close(code=4001)
-            return
-
-        membership = await self._get_membership(user.id, self.org_id)
-        if not membership:
-            await self.close(code=4003)
-            return
-
-        if self.group_id is not None:
-            if not await self._group_belongs_to_org(self.group_id, self.org_id):
-                await self.close(code=4004)
-                return
 
         self.user = user
         self.role = membership.role
         self.room_group_name = f"org_{self.org_id}_group_{self.group_id or 'general'}"
-
         await self.channel_layer.group_add(self.room_group_name, self.channel_name)
         await self.accept()
-
-    async def disconnect(self, close_code):
-        if hasattr(self, "room_group_name"):
-            await self.channel_layer.group_discard(self.room_group_name, self.channel_name)
 
     async def receive(self, text_data):
         if self.role == Membership.ROLE_VIEWER:
@@ -96,18 +115,6 @@ class OrgChatConsumer(AsyncWebsocketConsumer):
         await self.send(text_data=json.dumps({"deleted_id": event["deleted_id"]}))
 
     @database_sync_to_async
-    def _get_user_from_token(self, token):
-        try:
-            validated = AccessToken(token)
-            return User.objects.get(id=validated["user_id"], is_active=True, is_verified=True)
-        except Exception:
-            return None
-
-    @database_sync_to_async
-    def _get_membership(self, user_id, org_id):
-        return Membership.objects.filter(user_id=user_id, organization_id=org_id).first()
-
-    @database_sync_to_async
     def _group_belongs_to_org(self, group_id, org_id):
         return ChatGroup.objects.filter(id=group_id, organization_id=org_id).exists()
 
@@ -119,3 +126,16 @@ class OrgChatConsumer(AsyncWebsocketConsumer):
             sender_id=user_id,
             content=content,
         )
+
+
+class OrgBoardConsumer(OrgWsMixin, AsyncWebsocketConsumer):
+    async def connect(self):
+        user, _, _ = await self._authenticate()
+        if not user:
+            return
+        self.room_group_name = f"org_{self.org_id}_board"
+        await self.channel_layer.group_add(self.room_group_name, self.channel_name)
+        await self.accept()
+
+    async def board_updated(self, event):
+        await self.send(text_data=json.dumps({"event": "board_updated", "task_id": event.get("task_id")}))

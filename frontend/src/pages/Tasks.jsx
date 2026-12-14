@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { CheckSquare, Columns3, List, MessageSquare, Plus, Search, Trash2 } from "lucide-react";
-import api, { runApi } from "../api";
+import api, { WS_ORIGIN, runApi } from "../api";
 import { useAuth } from "../context/AuthContext";
 import TaskDetailModal from "../components/TaskDetailModal";
 
@@ -13,6 +13,7 @@ const EMPTY_FORM = {
   priority: "medium",
   duration_hours: "1.0",
   story_points: "",
+  labels: "",
   project: "",
   sprint: "",
   goal: "",
@@ -76,7 +77,13 @@ export default function Tasks() {
 
   useEffect(() => {
     fetchData();
-  }, [activeOrg]);
+    if (!activeOrg) return;
+    const token = localStorage.getItem("access_token");
+    if (!token) return;
+    const ws = new WebSocket(`${WS_ORIGIN}/ws/board/${activeOrg.id}/?token=${encodeURIComponent(token)}`);
+    ws.onmessage = () => fetchData();
+    return () => ws.close();
+  }, [activeOrg?.id]);
 
   const handleCreate = (e) => {
     e.preventDefault();
@@ -245,6 +252,10 @@ export default function Tasks() {
               <input type="date" className="form-control" value={form.due_date} onChange={(e) => setForm({ ...form, due_date: e.target.value })} />
             </div>
             <div className="form-group">
+              <label>Labels (comma-separated)</label>
+              <input className="form-control" value={form.labels} onChange={(e) => setForm({ ...form, labels: e.target.value })} placeholder="frontend, urgent" />
+            </div>
+            <div className="form-group">
               <label>Description</label>
               <input className="form-control" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
             </div>
@@ -356,8 +367,17 @@ export default function Tasks() {
                         </div>
 
                         {t.goal_title && (
-                          <div style={{ fontSize: "0.75rem", color: "#1d4ed8", marginBottom: "0.45rem" }}>
+                          <div style={{ fontSize: "0.75rem", color: "#1d4ed8", marginBottom: "0.35rem" }}>
                             Epic: {t.goal_title}
+                          </div>
+                        )}
+                        {t.labels && (
+                          <div style={{ display: "flex", gap: "0.3rem", flexWrap: "wrap", marginBottom: "0.45rem" }}>
+                            {t.labels.split(",").map((l) => l.trim()).filter(Boolean).map((lbl) => (
+                              <span key={lbl} className="badge" style={{ background: "#ede9fe", color: "#5b21b6", fontSize: "0.68rem" }}>
+                                {lbl}
+                              </span>
+                            ))}
                           </div>
                         )}
 

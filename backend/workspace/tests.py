@@ -245,3 +245,53 @@ class AuditSecurityAndFlowTests(APITestCase):
         )
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("password", res.data)
+
+    def test_task_activity_labels_and_agile_analytics(self):
+        user = User.objects.create_user(email="lead@example.com", full_name="Lead", password="GoalTrack!2026", is_verified=True)
+        org = Organization.objects.create(name="Agile Org", created_by=user)
+        Membership.objects.create(organization=org, user=user, role=Membership.ROLE_ADMIN)
+        self.client.force_authenticate(user=user)
+
+        proj = self.client.post("/api/workspace/projects/", {"organization": org.id, "name": "Core", "key": "CORE"}).data
+        sprint = self.client.post("/api/workspace/sprints/", {"organization": org.id, "project": proj["id"], "name": "S1"}).data
+
+        t = self.client.post(
+            "/api/workspace/tasks/",
+            {
+                "organization": org.id,
+                "project": proj["id"],
+                "sprint": sprint["id"],
+                "assignee": user.id,
+                "title": "Build charts",
+                "story_points": 8,
+                "labels": "frontend, analytics",
+            },
+        )
+        self.assertEqual(t.status_code, status.HTTP_201_CREATED)
+        tid = t.data["id"]
+
+        self.client.patch(f"/api/workspace/tasks/{tid}/", {"status": "done"})
+        self.client.post(f"/api/workspace/sprints/{sprint['id']}/complete/")
+
+        acts = self.client.get(f"/api/workspace/task-activities/?task={tid}")
+        self.assertEqual(acts.status_code, status.HTTP_200_OK)
+        self.assertTrue(any("status" in a["description"] for a in acts.data))
+
+        analytics = self.client.get(f"/api/workspace/analytics/?organization={org.id}").data
+        self.assertEqual(analytics["sprint_velocity"][0]["completed_points"], 8)
+        self.assertEqual(analytics["assignee_workload"][0]["done_tasks"], 1)
+
+    async def test_websocket_board_sync(self):
+        from asgiref.sync import sync_to_async
+
+        u = await sync_to_async(User.objects.create_user)(
+            email="board@example.com", full_name="Board", password="GoalTrack!2026", is_verified=True
+        )
+        org = await sync_to_async(Organization.objects.create)(name="Board Org", created_by=u)
+        await sync_to_async(Membership.objects.create)(organization=org, user=u, role=Membership.ROLE_MEMBER)
+        tok = str(AccessToken.for_user(u))
+
+        comm = WebsocketCommunicator(application, f"/ws/board/{org.id}/?token={tok}")
+        connected, _ = await comm.connect()
+        self.assertTrue(connected)
+        await comm.disconnect()

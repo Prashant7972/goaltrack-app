@@ -106,6 +106,7 @@ class Task(models.Model):
     priority = models.CharField(max_length=20, choices=PRIORITY_CHOICES, default="medium")
     duration_hours = models.DecimalField(max_digits=5, decimal_places=2, default=1.0)
     story_points = models.PositiveIntegerField(null=True, blank=True)
+    labels = models.CharField(max_length=255, blank=True)
     due_date = models.DateField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -124,6 +125,19 @@ class TaskComment(models.Model):
 
     def __str__(self):
         return f"{self.author.email} on {self.task.title}"
+
+
+class TaskActivity(models.Model):
+    task = models.ForeignKey(Task, on_delete=models.CASCADE, related_name="activities")
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="task_activities")
+    description = models.CharField(max_length=255)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.actor.email}: {self.description}"
 
 
 class ChatGroup(models.Model):

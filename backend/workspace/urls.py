@@ -7,6 +7,7 @@ from .views import (
     MessageViewSet,
     ProjectViewSet,
     SprintViewSet,
+    TaskActivityViewSet,
     TaskCommentViewSet,
     TaskViewSet,
     TimeLogViewSet,
@@ -19,6 +20,7 @@ router.register("sprints", SprintViewSet, basename="sprint")
 router.register("goals", GoalViewSet, basename="goal")
 router.register("tasks", TaskViewSet, basename="task")
 router.register("task-comments", TaskCommentViewSet, basename="task-comment")
+router.register("task-activities", TaskActivityViewSet, basename="task-activity")
 router.register("chat-groups", ChatGroupViewSet, basename="chat-group")
 router.register("messages", MessageViewSet, basename="message")
 router.register("events", CalendarEventViewSet, basename="event")

@@ -2,7 +2,7 @@ import re
 from django.db.models import Sum
 from rest_framework import serializers
 from organizations.models import Membership
-from .models import CalendarEvent, ChatGroup, Goal, Message, Project, Sprint, Task, TaskComment, TimeLog
+from .models import CalendarEvent, ChatGroup, Goal, Message, Project, Sprint, Task, TaskActivity, TaskComment, TimeLog
 
 
 class GoalSerializer(serializers.ModelSerializer):
@@ -180,6 +180,15 @@ class TaskCommentSerializer(serializers.ModelSerializer):
         model = TaskComment
         fields = "__all__"
         read_only_fields = ("id", "author", "created_at")
+
+
+class TaskActivitySerializer(serializers.ModelSerializer):
+    actor_name = serializers.CharField(source="actor.full_name", read_only=True)
+
+    class Meta:
+        model = TaskActivity
+        fields = "__all__"
+        read_only_fields = ("id", "actor", "created_at")
 
 
 class ChatGroupSerializer(serializers.ModelSerializer):

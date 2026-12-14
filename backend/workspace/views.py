@@ -2,7 +2,7 @@ from datetime import timedelta
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Case, IntegerField, Q, Sum, When
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -12,7 +12,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from organizations.models import Membership
-from .models import CalendarEvent, ChatGroup, Goal, Message, Project, Sprint, Task, TaskComment, TimeLog
+from .models import CalendarEvent, ChatGroup, Goal, Message, Project, Sprint, Task, TaskActivity, TaskComment, TimeLog
 from .serializers import (
     CalendarEventSerializer,
     ChatGroupSerializer,
@@ -20,6 +20,7 @@ from .serializers import (
     MessageSerializer,
     ProjectSerializer,
     SprintSerializer,
+    TaskActivitySerializer,
     TaskCommentSerializer,
     TaskSerializer,
     TimeLogSerializer,
@@ -145,24 +146,69 @@ class TaskViewSet(OrgScopedViewSet):
         locked_project.save(update_fields=["issue_counter"])
         return f"{locked_project.key}-{locked_project.issue_counter}"
 
+    def _broadcast_board(self, org_id, task_id=None):
+        channel_layer = get_channel_layer()
+        if channel_layer:
+            async_to_sync(channel_layer.group_send)(
+                f"org_{org_id}_board",
+                {"type": "board_updated", "task_id": task_id},
+            )
+
     def perform_create(self, serializer):
         self._verify_org_membership(serializer.validated_data["organization"], require_write=True)
         project = serializer.validated_data.get("project")
         with transaction.atomic():
             issue_key = self._allocate_issue_key(project) if project else ""
-            serializer.save(created_by=self.request.user, issue_key=issue_key)
+            task = serializer.save(created_by=self.request.user, issue_key=issue_key)
+            TaskActivity.objects.create(task=task, actor=self.request.user, description="created this issue")
+        self._broadcast_board(task.organization_id, task.id)
 
     def perform_update(self, serializer):
-        self._verify_org_membership(serializer.instance.organization, require_write=True)
+        old = serializer.instance
+        self._verify_org_membership(old.organization, require_write=True)
         new_org = serializer.validated_data.get("organization")
-        if new_org and new_org != serializer.instance.organization:
+        if new_org and new_org != old.organization:
             self._verify_org_membership(new_org, require_write=True)
+
+        changes = []
+        for field, label in (("status", "status"), ("priority", "priority"), ("labels", "labels")):
+            if field in serializer.validated_data and serializer.validated_data[field] != getattr(old, field):
+                changes.append(f"changed {label} from '{getattr(old, field) or 'none'}' to '{serializer.validated_data[field] or 'none'}'")
+        if "assignee" in serializer.validated_data and serializer.validated_data["assignee"] != old.assignee:
+            new_name = serializer.validated_data["assignee"].full_name if serializer.validated_data["assignee"] else "Unassigned"
+            changes.append(f"assigned to {new_name}")
+        if "sprint" in serializer.validated_data and serializer.validated_data["sprint"] != old.sprint:
+            new_sprint = serializer.validated_data["sprint"].name if serializer.validated_data["sprint"] else "Backlog"
+            changes.append(f"moved to {new_sprint}")
+
         with transaction.atomic():
-            project = serializer.validated_data.get("project", serializer.instance.project)
+            project = serializer.validated_data.get("project", old.project)
             extra = {}
-            if project and (not serializer.instance.issue_key or project.id != serializer.instance.project_id):
+            if project and (not old.issue_key or project.id != old.project_id):
                 extra["issue_key"] = self._allocate_issue_key(project)
-            serializer.save(**extra)
+            task = serializer.save(**extra)
+            for desc in changes:
+                TaskActivity.objects.create(task=task, actor=self.request.user, description=desc)
+        self._broadcast_board(task.organization_id, task.id)
+
+    def perform_destroy(self, instance):
+        org_id, task_id = instance.organization_id, instance.id
+        super().perform_destroy(instance)
+        self._broadcast_board(org_id, task_id)
+
+
+class TaskActivityViewSet(viewsets.ReadOnlyModelViewSet):
+    permission_classes = [IsAuthenticated]
+    serializer_class = TaskActivitySerializer
+    queryset = TaskActivity.objects.select_related("actor", "task").all()
+
+    def get_queryset(self):
+        user_orgs = Membership.objects.filter(user=self.request.user).values_list("organization_id", flat=True)
+        qs = self.queryset.filter(task__organization_id__in=user_orgs)
+        task_id = self.request.query_params.get("task")
+        if task_id:
+            qs = qs.filter(task_id=parse_positive_int(task_id, "task"))
+        return qs
 
 
 class TaskCommentViewSet(viewsets.ModelViewSet):
@@ -291,6 +337,42 @@ class WorkspaceAnalyticsView(APIView):
         total_logged_hours = float(TimeLog.objects.filter(organization_id=org_id).aggregate(total=Sum("hours"))["total"] or 0)
         total_goals = Goal.objects.filter(organization_id=org_id).count()
 
+        completed_sprints = Sprint.objects.filter(
+            organization_id=org_id, status=Sprint.STATUS_COMPLETED
+        ).select_related("project")[:6]
+        sprint_velocity = [
+            {
+                "id": s.id,
+                "name": f"{s.project.key}: {s.name}",
+                "total_points": int(s.tasks.aggregate(total=Sum("story_points"))["total"] or 0),
+                "completed_points": int(s.tasks.filter(status="done").aggregate(total=Sum("story_points"))["total"] or 0),
+                "completed_tasks": s.tasks.filter(status="done").count(),
+                "total_tasks": s.tasks.count(),
+            }
+            for s in reversed(list(completed_sprints))
+        ]
+
+        workload_rows = (
+            tasks.values("assignee__full_name")
+            .annotate(
+                open_tasks=Sum(Case(When(~Q(status="done"), then=1), default=0, output_field=IntegerField())),
+                done_tasks=Sum(Case(When(status="done", then=1), default=0, output_field=IntegerField())),
+                estimated_hours=Sum("duration_hours"),
+                story_points=Sum("story_points"),
+            )
+            .order_by("-open_tasks")
+        )
+        assignee_workload = [
+            {
+                "name": row["assignee__full_name"] or "Unassigned",
+                "open_tasks": row["open_tasks"] or 0,
+                "done_tasks": row["done_tasks"] or 0,
+                "estimated_hours": float(row["estimated_hours"] or 0),
+                "story_points": int(row["story_points"] or 0),
+            }
+            for row in workload_rows
+        ]
+
         return Response(
             {
                 "daily_volume": daily_volume,
@@ -299,5 +381,7 @@ class WorkspaceAnalyticsView(APIView):
                 "status_counts": status_counts,
                 "total_estimated_hours": total_estimated_hours,
                 "total_logged_hours": total_logged_hours,
+                "sprint_velocity": sprint_velocity,
+                "assignee_workload": assignee_workload,
             }
         )

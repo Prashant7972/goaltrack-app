@@ -31,6 +31,9 @@ export default function Dashboard() {
 
   const daily = analytics?.daily_volume || [];
   const maxHours = Math.max(...daily.map((d) => d.hours), 1);
+  const velocity = analytics?.sprint_velocity || [];
+  const maxPoints = Math.max(...velocity.map((s) => s.total_points || s.completed_points), 1);
+  const workload = analytics?.assignee_workload || [];
   const totalTasks = analytics?.total_tasks || 0;
   const status = analytics?.status_counts || { todo: 0, in_progress: 0, in_review: 0, done: 0 };
 
@@ -123,6 +126,67 @@ export default function Dashboard() {
               </div>
             );
           })}
+        </div>
+      </div>
+
+      <div className="grid-2" style={{ marginTop: "1.25rem" }}>
+        <div className="card">
+          <h3 style={{ fontSize: "1rem", color: "#0f172a" }}>Sprint Velocity (Story Points)</h3>
+          <p style={{ fontSize: "0.8rem", color: "#64748b", marginBottom: "1.25rem" }}>
+            Completed vs. committed points across recent completed sprints
+          </p>
+          {velocity.length === 0 ? (
+            <div style={{ color: "#64748b", fontSize: "0.86rem" }}>Complete a sprint to see velocity history.</div>
+          ) : (
+            <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-around", height: "150px", gap: "0.75rem" }}>
+              {velocity.map((s) => {
+                const hTotal = Math.max((s.total_points / maxPoints) * 100, 8);
+                const hDone = Math.max((s.completed_points / maxPoints) * 100, s.completed_points > 0 ? 8 : 0);
+                return (
+                  <div key={s.id} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: "0.3rem" }}>
+                    <span style={{ fontSize: "0.72rem", fontWeight: 600, color: "#16a34a" }}>
+                      {s.completed_points}/{s.total_points} pts
+                    </span>
+                    <div style={{ display: "flex", alignItems: "flex-end", gap: "4px", height: "105px" }}>
+                      <div style={{ width: "16px", height: `${hTotal}px`, background: "#cbd5e1", borderRadius: "4px 4px 0 0" }} title="Committed" />
+                      <div style={{ width: "16px", height: `${hDone}px`, background: "#16a34a", borderRadius: "4px 4px 0 0" }} title="Completed" />
+                    </div>
+                    <span style={{ fontSize: "0.72rem", color: "#64748b", textAlign: "center" }}>{s.name}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="card">
+          <h3 style={{ fontSize: "1rem", color: "#0f172a" }}>Team Workload</h3>
+          <p style={{ fontSize: "0.8rem", color: "#64748b", marginBottom: "1rem" }}>
+            Open vs. done issues and estimates per assignee
+          </p>
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Member</th>
+                <th>Open</th>
+                <th>Done</th>
+                <th>Est.</th>
+              </tr>
+            </thead>
+            <tbody>
+              {workload.map((w) => (
+                <tr key={w.name}>
+                  <td><strong>{w.name}</strong></td>
+                  <td>{w.open_tasks}</td>
+                  <td>{w.done_tasks}</td>
+                  <td>{w.estimated_hours.toFixed(1)}h · {w.story_points} pts</td>
+                </tr>
+              ))}
+              {workload.length === 0 && (
+                <tr><td colSpan="4" style={{ color: "#64748b" }}>No tasks yet.</td></tr>
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
     </div>

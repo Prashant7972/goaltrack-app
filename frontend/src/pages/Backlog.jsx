@@ -13,6 +13,8 @@ export default function Backlog() {
   const [sprints, setSprints] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [goals, setGoals] = useState([]);
+  const [subgoals, setSubgoals] = useState([]);
+  const [quickSubgoal, setQuickSubgoal] = useState("");
   const [members, setMembers] = useState([]);
   const [showSprintForm, setShowSprintForm] = useState(false);
   const [sprintForm, setSprintForm] = useState({ name: "", goal: "", start_date: "", end_date: "" });
@@ -24,13 +26,15 @@ export default function Backlog() {
   const fetchAll = (projIdOverride = selectedProjectId) => {
     if (!activeOrg) return;
     runApi(setError, "Failed to load backlog.", async () => {
-      const [pRes, gRes, mRes] = await Promise.all([
+      const [pRes, gRes, sgRes, mRes] = await Promise.all([
         api.get(`/workspace/projects/?organization=${activeOrg.id}`),
         api.get(`/workspace/goals/?organization=${activeOrg.id}`),
+        api.get(`/workspace/subgoals/?organization=${activeOrg.id}`),
         api.get(`/organizations/${activeOrg.id}/members/`),
       ]);
       setProjects(pRes.data);
       setGoals(gRes.data);
+      setSubgoals(sgRes.data);
       setMembers(mRes.data);
 
       const effectiveProjId =
@@ -103,11 +107,13 @@ export default function Backlog() {
 
   const handleQuickBacklogAdd = (e) => {
     e.preventDefault();
-    if (!quickTitle.trim() || !selectedProjectId) return;
+    if (!quickTitle.trim() || !selectedProjectId || !quickSubgoal) return;
     runApi(setError, "Could not add issue to backlog.", async () => {
       await api.post("/workspace/tasks/", {
         organization: activeOrg.id,
         project: Number(selectedProjectId),
+        subgoal: Number(quickSubgoal),
+        assignee: user?.id,
         sprint: null,
         title: quickTitle.trim(),
         issue_type: "task",
@@ -283,13 +289,28 @@ export default function Backlog() {
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.75rem", flexWrap: "wrap", gap: "0.5rem" }}>
             <h3 style={{ color: "var(--blue-900)" }}>Backlog ({backlogTasks.length})</h3>
             {!isViewer && (
-              <form onSubmit={handleQuickBacklogAdd} style={{ display: "flex", gap: "0.4rem" }}>
+              <form onSubmit={handleQuickBacklogAdd} style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
+                <select
+                  className="form-control"
+                  style={{ width: "auto", padding: "0.4rem 0.6rem" }}
+                  value={quickSubgoal}
+                  onChange={(e) => setQuickSubgoal(e.target.value)}
+                  required
+                >
+                  <option value="">Select Sub-Goal...</option>
+                  {subgoals
+                    .filter((sg) => goals.some((g) => g.id === sg.goal && String(g.project) === String(selectedProjectId)))
+                    .map((sg) => (
+                      <option key={sg.id} value={sg.id}>{sg.goal_title} → {sg.title}</option>
+                    ))}
+                </select>
                 <input
                   className="form-control"
-                  style={{ width: "260px", padding: "0.4rem 0.65rem" }}
+                  style={{ width: "220px", padding: "0.4rem 0.65rem" }}
                   value={quickTitle}
                   onChange={(e) => setQuickTitle(e.target.value)}
                   placeholder="Quick add issue to backlog..."
+                  required
                 />
                 <button type="submit" className="btn btn-primary">
                   <Plus size={15} /> Add
@@ -323,6 +344,7 @@ export default function Backlog() {
         <TaskDetailModal
           task={selectedTask}
           allTasks={tasks}
+          subgoals={subgoals}
           goals={goals}
           members={members}
           projects={projects}

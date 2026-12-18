@@ -38,7 +38,14 @@ export default function Login() {
       title="Welcome Back"
       subtitle="Sign in to your GoalTrack workspace"
       error={error}
-      footer={<>Don't have an account? <Link to="/signup">Sign up</Link></>}
+      footer={
+        <>
+          <div style={{ marginBottom: "0.45rem" }}>
+            <Link to="/forgot-password">Forgot password?</Link>
+          </div>
+          Don't have an account? <Link to="/signup">Sign up</Link>
+        </>
+      }
     >
       <form onSubmit={handleSubmit}>
         <div className="form-group">

@@ -5,8 +5,9 @@ import api, { runApi } from "../api";
 export default function TaskDetailModal({
   task,
   allTasks,
-  goals,
-  members,
+  subgoals = [],
+  goals = [],
+  members = [],
   projects = [],
   sprints = [],
   activeOrg,
@@ -24,7 +25,7 @@ export default function TaskDetailModal({
     priority: task.priority,
     project: task.project || "",
     sprint: task.sprint || "",
-    goal: task.goal || "",
+    subgoal: task.subgoal || "",
     assignee: task.assignee || "",
     duration_hours: task.duration_hours || "1.0",
     story_points: task.story_points ?? "",
@@ -60,10 +61,10 @@ export default function TaskDetailModal({
     await runApi(setError, "Failed to update issue.", async () => {
       await api.patch(`/workspace/tasks/${task.id}/`, {
         ...form,
-        project: form.project || null,
+        project: Number(form.project),
         sprint: form.sprint || null,
-        goal: form.goal || null,
-        assignee: form.assignee || null,
+        subgoal: Number(form.subgoal),
+        assignee: Number(form.assignee),
         story_points: form.story_points === "" ? null : Number(form.story_points),
         due_date: form.due_date || null,
       });
@@ -79,10 +80,11 @@ export default function TaskDetailModal({
     runApi(setError, "Failed to add subtask.", async () => {
       await api.post("/workspace/tasks/", {
         organization: activeOrg.id,
-        project: task.project || null,
+        project: task.project,
         sprint: task.sprint || null,
+        subgoal: task.subgoal,
         parent: task.id,
-        goal: task.goal || null,
+        assignee: task.assignee,
         title: subtaskTitle.trim(),
         issue_type: "subtask",
         status: "todo",
@@ -351,8 +353,7 @@ export default function TaskDetailModal({
             <div className="form-group">
               <label>Assignee</label>
               <select className="form-control" value={form.assignee} onChange={(e) => setForm({ ...form, assignee: e.target.value })} disabled={isViewer}>
-                <option value="">Unassigned</option>
-                {members.map((m) => (
+                {(goals.find((g) => g.id === task.goal_id)?.members || members).map((m) => (
                   <option key={m.user} value={m.user}>{m.user_name}</option>
                 ))}
               </select>
@@ -365,7 +366,6 @@ export default function TaskDetailModal({
                 onChange={(e) => setForm({ ...form, project: e.target.value, sprint: "" })}
                 disabled={isViewer}
               >
-                <option value="">None</option>
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>{p.key} — {p.name}</option>
                 ))}
@@ -388,11 +388,10 @@ export default function TaskDetailModal({
               </select>
             </div>
             <div className="form-group">
-              <label>Linked Goal (Epic)</label>
-              <select className="form-control" value={form.goal} onChange={(e) => setForm({ ...form, goal: e.target.value })} disabled={isViewer}>
-                <option value="">None</option>
-                {goals.map((g) => (
-                  <option key={g.id} value={g.id}>{g.title}</option>
+              <label>Sub-Goal (under Goal)</label>
+              <select className="form-control" value={form.subgoal} onChange={(e) => setForm({ ...form, subgoal: e.target.value })} disabled={isViewer}>
+                {subgoals.map((sg) => (
+                  <option key={sg.id} value={sg.id}>{sg.goal_title} → {sg.title}</option>
                 ))}
               </select>
             </div>

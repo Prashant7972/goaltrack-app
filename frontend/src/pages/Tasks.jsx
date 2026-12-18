@@ -16,7 +16,7 @@ const EMPTY_FORM = {
   labels: "",
   project: "",
   sprint: "",
-  goal: "",
+  subgoal: "",
   assignee: "",
   due_date: "",
 };
@@ -40,6 +40,7 @@ export default function Tasks() {
   const [searchParams] = useSearchParams();
   const [tasks, setTasks] = useState([]);
   const [goals, setGoals] = useState([]);
+  const [subgoals, setSubgoals] = useState([]);
   const [projects, setProjects] = useState([]);
   const [sprints, setSprints] = useState([]);
   const [members, setMembers] = useState([]);
@@ -60,15 +61,17 @@ export default function Tasks() {
   const fetchData = () => {
     if (!activeOrg) return;
     runApi(setError, "Failed to load tasks.", async () => {
-      const [tRes, gRes, pRes, sRes, mRes] = await Promise.all([
+      const [tRes, gRes, sgRes, pRes, sRes, mRes] = await Promise.all([
         api.get(`/workspace/tasks/?organization=${activeOrg.id}`),
         api.get(`/workspace/goals/?organization=${activeOrg.id}`),
+        api.get(`/workspace/subgoals/?organization=${activeOrg.id}`),
         api.get(`/workspace/projects/?organization=${activeOrg.id}`),
         api.get(`/workspace/sprints/?organization=${activeOrg.id}`),
         api.get(`/organizations/${activeOrg.id}/members/`),
       ]);
       setTasks(tRes.data);
       setGoals(gRes.data);
+      setSubgoals(sgRes.data);
       setProjects(pRes.data);
       setSprints(sRes.data);
       setMembers(mRes.data);
@@ -80,8 +83,18 @@ export default function Tasks() {
     if (!activeOrg) return;
     const token = localStorage.getItem("access_token");
     if (!token) return;
-    const ws = new WebSocket(`${WS_ORIGIN}/ws/board/${activeOrg.id}/?token=${encodeURIComponent(token)}`);
-    ws.onmessage = () => fetchData();
+    const ws = new WebSocket(`${WS_ORIGIN}/ws/board/${activeOrg.id}/`);
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ type: "auth", token }));
+    };
+    ws.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        if (data.event === "board_updated") fetchData();
+      } catch {
+        // Ignore malformed frames.
+      }
+    };
     return () => ws.close();
   }, [activeOrg?.id]);
 
@@ -92,10 +105,10 @@ export default function Tasks() {
       await api.post("/workspace/tasks/", {
         ...form,
         organization: activeOrg.id,
-        project: form.project || null,
+        project: form.project ? Number(form.project) : undefined,
         sprint: form.sprint || null,
-        goal: form.goal || null,
-        assignee: form.assignee || null,
+        subgoal: Number(form.subgoal),
+        assignee: Number(form.assignee || user?.id),
         story_points: form.story_points === "" ? null : Number(form.story_points),
         due_date: form.due_date || null,
       });
@@ -141,6 +154,11 @@ export default function Tasks() {
   });
 
   const selectedTask = tasks.find((t) => t.id === selectedTaskId) || null;
+
+  const selectedSubgoalObj = subgoals.find((sg) => String(sg.id) === String(form.subgoal));
+  const selectedGoalObj = goals.find((g) => g.id === selectedSubgoalObj?.goal);
+  const canAssignOthers = !selectedGoalObj || selectedGoalObj.owner === user?.id || activeOrg.role === "admin";
+  const goalMembersList = selectedGoalObj?.members || [];
 
   return (
     <div>
@@ -206,21 +224,50 @@ export default function Tasks() {
               </select>
             </div>
             <div className="form-group">
-              <label>Goal (Epic)</label>
-              <select className="form-control" value={form.goal} onChange={(e) => setForm({ ...form, goal: e.target.value })}>
-                <option value="">None</option>
-                {goals.map((g) => (
-                  <option key={g.id} value={g.id}>{g.title}</option>
-                ))}
+              <label>Sub-Goal (under Project → Goal)</label>
+              <select
+                className="form-control"
+                value={form.subgoal}
+                onChange={(e) => {
+                  const sg = subgoals.find((x) => String(x.id) === e.target.value);
+                  const g = goals.find((x) => x.id === sg?.goal);
+                  setForm({
+                    ...form,
+                    subgoal: e.target.value,
+                    project: g ? String(g.project) : form.project,
+                    assignee: g && g.owner !== user?.id && activeOrg.role !== "admin" ? String(user?.id) : form.assignee || String(user?.id),
+                  });
+                }}
+                required
+              >
+                <option value="">Select Sub-Goal...</option>
+                {subgoals
+                  .filter((sg) => {
+                    if (!form.project) return true;
+                    const g = goals.find((x) => x.id === sg.goal);
+                    return g && String(g.project) === String(form.project);
+                  })
+                  .map((sg) => (
+                    <option key={sg.id} value={sg.id}>{sg.goal_title} → {sg.title}</option>
+                  ))}
               </select>
             </div>
             <div className="form-group">
-              <label>Assignee</label>
-              <select className="form-control" value={form.assignee} onChange={(e) => setForm({ ...form, assignee: e.target.value })}>
-                <option value="">Unassigned</option>
-                {members.map((m) => (
-                  <option key={m.user} value={m.user}>{m.user_name}</option>
-                ))}
+              <label>Assignee {canAssignOthers ? "(Goal Member)" : "(Self Only)"}</label>
+              <select
+                className="form-control"
+                value={form.assignee || String(user?.id || "")}
+                onChange={(e) => setForm({ ...form, assignee: e.target.value })}
+                disabled={!canAssignOthers}
+                required
+              >
+                {canAssignOthers ? (
+                  (goalMembersList.length > 0 ? goalMembersList : members).map((m) => (
+                    <option key={m.user} value={m.user}>{m.user_name}</option>
+                  ))
+                ) : (
+                  <option value={user?.id}>{user?.full_name} (You)</option>
+                )}
               </select>
             </div>
             <div className="form-group">
@@ -368,7 +415,7 @@ export default function Tasks() {
 
                         {t.goal_title && (
                           <div style={{ fontSize: "0.75rem", color: "#1d4ed8", marginBottom: "0.35rem" }}>
-                            Epic: {t.goal_title}
+                            {t.goal_title} → {t.subgoal_title}
                           </div>
                         )}
                         {t.labels && (
@@ -454,6 +501,7 @@ export default function Tasks() {
         <TaskDetailModal
           task={selectedTask}
           allTasks={tasks}
+          subgoals={subgoals}
           goals={goals}
           members={members}
           projects={projects}

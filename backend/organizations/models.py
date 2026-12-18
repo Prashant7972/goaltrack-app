@@ -4,7 +4,7 @@ from django.db import models
 
 
 def generate_invite_code():
-    return secrets.token_hex(4).upper()
+    return secrets.token_hex(6).upper()
 
 
 class Organization(models.Model):
@@ -12,7 +12,11 @@ class Organization(models.Model):
     description = models.TextField(blank=True)
     invite_code = models.CharField(max_length=12, unique=True, default=generate_invite_code)
     created_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="created_organizations"
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_organizations",
     )
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -56,9 +60,16 @@ class JoinRequest(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="join_requests")
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_PENDING)
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        unique_together = ("organization", "user")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "user"],
+                condition=models.Q(status="pending"),
+                name="unique_pending_join_request",
+            )
+        ]
 
     def __str__(self):
         return f"{self.user.email} -> {self.organization.name} ({self.status})"

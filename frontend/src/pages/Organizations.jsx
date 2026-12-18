@@ -8,6 +8,9 @@ import UserAvatar from "../components/UserAvatar";
 export default function Organizations() {
   const { user, activeOrg, refreshOrgs, selectOrg, logout } = useAuth();
   const [portalOrgs, setPortalOrgs] = useState([]);
+  const [portalPage, setPortalPage] = useState(1);
+  const [portalMeta, setPortalMeta] = useState({ count: 0, next: null, previous: null });
+  const [portalSearch, setPortalSearch] = useState("");
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -19,15 +22,23 @@ export default function Organizations() {
   const [success, setSuccess] = useState("");
   const navigate = useNavigate();
 
-  const fetchPortal = () =>
+  const fetchPortal = (page = portalPage, search = portalSearch) =>
     runApi(setError, "Failed to load organizations.", async () => {
-      const res = await api.get("/organizations/portal/");
-      setPortalOrgs(res.data);
+      const q = new URLSearchParams({ page: String(page) });
+      if (search.trim()) q.set("search", search.trim());
+      const res = await api.get(`/organizations/portal/?${q.toString()}`);
+      const list = Array.isArray(res.data) ? res.data : res.data.results || [];
+      setPortalOrgs(list);
+      setPortalMeta({
+        count: res.data.count ?? list.length,
+        next: res.data.next ?? null,
+        previous: res.data.previous ?? null,
+      });
     });
 
   useEffect(() => {
-    fetchPortal();
-  }, []);
+    fetchPortal(portalPage, portalSearch);
+  }, [portalPage]);
 
   const handleOpenWorkspace = (org) => {
     selectOrg(org);
@@ -148,9 +159,24 @@ export default function Organizations() {
               Manage or switch between workspaces and domains
             </p>
           </div>
-          <button className="btn btn-primary" onClick={() => setShowCreate(!showCreate)}>
-            <Plus size={16} /> Create Organization
-          </button>
+          <div style={{ display: "flex", gap: "0.6rem", alignItems: "center", flexWrap: "wrap" }}>
+            <input
+              type="search"
+              className="form-control"
+              style={{ width: "220px" }}
+              value={portalSearch}
+              onChange={(e) => {
+                const val = e.target.value;
+                setPortalSearch(val);
+                setPortalPage(1);
+                fetchPortal(1, val);
+              }}
+              placeholder="Search organizations..."
+            />
+            <button className="btn btn-primary" onClick={() => setShowCreate(!showCreate)}>
+              <Plus size={16} /> Create Organization
+            </button>
+          </div>
         </div>
 
         {error && <div className="alert alert-error">{error}</div>}
@@ -239,6 +265,11 @@ export default function Organizations() {
                       <Users size={11} style={{ marginRight: "3px", verticalAlign: "middle" }} />
                       {org.member_count} {org.member_count === 1 ? "Member" : "Members"}
                     </span>
+                    {org.owner_name && (
+                      <span className="badge" style={{ background: "#f1f5f9", color: "#334155" }}>
+                        Owner: {org.owner_name}
+                      </span>
+                    )}
                     {org.role && (
                       <span className="badge" style={{ textTransform: "capitalize" }}>
                         {org.role === "admin" ? "Owner" : org.role}
@@ -286,6 +317,28 @@ export default function Organizations() {
             );
           })}
         </div>
+
+        {(portalMeta.previous || portalMeta.next) && (
+          <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: "0.75rem", marginTop: "1.25rem" }}>
+            <button
+              className="btn btn-secondary"
+              disabled={!portalMeta.previous}
+              onClick={() => setPortalPage((p) => Math.max(1, p - 1))}
+            >
+              Previous
+            </button>
+            <span style={{ fontSize: "0.85rem", color: "#475569" }}>
+              Page {portalPage} ({portalMeta.count} total)
+            </span>
+            <button
+              className="btn btn-secondary"
+              disabled={!portalMeta.next}
+              onClick={() => setPortalPage((p) => p + 1)}
+            >
+              Next
+            </button>
+          </div>
+        )}
 
         {managingOrg && (
           <div className="card" style={{ marginTop: "1.5rem", border: "1.5px solid #2563eb" }}>

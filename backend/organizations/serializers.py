@@ -18,11 +18,12 @@ class JoinRequestSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = JoinRequest
-        fields = ("id", "user", "user_email", "user_name", "status", "created_at")
-        read_only_fields = ("id", "user", "status", "created_at")
+        fields = ("id", "user", "user_email", "user_name", "status", "created_at", "updated_at")
+        read_only_fields = ("id", "user", "status", "created_at", "updated_at")
 
 
 class OrganizationSerializer(serializers.ModelSerializer):
+    owner_name = serializers.SerializerMethodField()
     role = serializers.SerializerMethodField()
     member_count = serializers.SerializerMethodField()
     membership_status = serializers.SerializerMethodField()
@@ -37,6 +38,7 @@ class OrganizationSerializer(serializers.ModelSerializer):
             "description",
             "invite_code",
             "created_by",
+            "owner_name",
             "created_at",
             "role",
             "member_count",
@@ -44,6 +46,9 @@ class OrganizationSerializer(serializers.ModelSerializer):
             "pending_requests_count",
         )
         read_only_fields = ("id", "invite_code", "created_by", "created_at")
+
+    def get_owner_name(self, obj):
+        return obj.created_by.full_name if obj.created_by else "Former Owner"
 
     def get_invite_code(self, obj):
         request = self.context.get("request")

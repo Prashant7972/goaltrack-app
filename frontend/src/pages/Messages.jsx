@@ -31,6 +31,8 @@ export default function Messages() {
   useEffect(() => {
     if (!activeOrg) return;
     let active = true;
+    let reconnectTimer = null;
+    let attempts = 0;
 
     const loadMessages = () =>
       runApi(setError, "Failed to load messages.", async () => {
@@ -39,32 +41,49 @@ export default function Messages() {
       });
     loadMessages();
 
-    const token = localStorage.getItem("access_token");
-    if (!token) return () => { active = false; };
+    const connectSocket = () => {
+      if (!active) return;
+      const token = localStorage.getItem("access_token");
+      if (!token) return;
 
-    const ws = new WebSocket(
-      `${WS_ORIGIN}/ws/chat/${activeOrg.id}/?token=${encodeURIComponent(token)}&group=${selectedGroup}`
-    );
-    wsRef.current = ws;
+      const ws = new WebSocket(`${WS_ORIGIN}/ws/chat/${activeOrg.id}/?group=${selectedGroup}`);
+      wsRef.current = ws;
 
-    ws.onopen = () => setWsConnected(true);
-    ws.onclose = () => setWsConnected(false);
-    ws.onmessage = (event) => {
-      const data = JSON.parse(event.data);
-      if (data.error) {
-        setError(data.error);
-        return;
-      }
-      if (data.deleted_id) {
-        setMessages((prev) => prev.filter((m) => m.id !== data.deleted_id));
-        return;
-      }
-      setMessages((prev) => (prev.some((m) => m.id === data.id) ? prev : [...prev, data]));
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ type: "auth", token }));
+      };
+      ws.onclose = () => {
+        setWsConnected(false);
+        if (!active) return;
+        const delay = Math.min(1000 * 2 ** attempts, 15000);
+        attempts += 1;
+        reconnectTimer = setTimeout(connectSocket, delay);
+      };
+      ws.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+        if (data.type === "auth_ok") {
+          attempts = 0;
+          setWsConnected(true);
+          return;
+        }
+        if (data.error) {
+          setError(data.error);
+          return;
+        }
+        if (data.deleted_id) {
+          setMessages((prev) => prev.filter((m) => m.id !== data.deleted_id));
+          return;
+        }
+        setMessages((prev) => (prev.some((m) => m.id === data.id) ? prev : [...prev, data]));
+      };
     };
+
+    connectSocket();
 
     return () => {
       active = false;
-      ws.close();
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (wsRef.current) wsRef.current.close();
       wsRef.current = null;
     };
   }, [activeOrg?.id, selectedGroup]);
@@ -249,6 +268,7 @@ export default function Messages() {
                 className="form-control"
                 value={content}
                 onChange={(e) => setContent(e.target.value)}
+                maxLength={4000}
                 placeholder={`Message #${activeGroupObj ? activeGroupObj.name : "General"}...`}
               />
               <button type="submit" className="btn btn-primary">

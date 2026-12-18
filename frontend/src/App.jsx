@@ -4,6 +4,7 @@ import Layout from "./components/Layout";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
 import VerifyOTP from "./pages/VerifyOTP";
+import ForgotPassword from "./pages/ForgotPassword";
 import Dashboard from "./pages/Dashboard";
 import Organizations from "./pages/Organizations";
 import Goals from "./pages/Goals";
@@ -30,6 +31,7 @@ export default function App() {
           <Route path="/login" element={<AuthGate requireAuth={false}><Login /></AuthGate>} />
           <Route path="/signup" element={<AuthGate requireAuth={false}><Signup /></AuthGate>} />
           <Route path="/verify-otp" element={<AuthGate requireAuth={false}><VerifyOTP /></AuthGate>} />
+          <Route path="/forgot-password" element={<AuthGate requireAuth={false}><ForgotPassword /></AuthGate>} />
           <Route path="/organizations" element={<AuthGate><Organizations /></AuthGate>} />
 
           <Route path="/" element={<AuthGate><Layout /></AuthGate>}>

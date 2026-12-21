@@ -245,6 +245,7 @@ export default function TaskDetailModal({
             projects={projects}
             sprints={sprints}
             subgoals={subgoals}
+            user={user}
             isViewer={isViewer}
           />
         </form>

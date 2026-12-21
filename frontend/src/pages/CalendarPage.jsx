@@ -4,7 +4,7 @@ import api, { runApi } from "../api";
 import { useAuth } from "../context/AuthContext";
 
 export default function CalendarPage() {
-  const { activeOrg } = useAuth();
+  const { activeOrg, user } = useAuth();
   const [events, setEvents] = useState([]);
   const [goals, setGoals] = useState([]);
   const [tasks, setTasks] = useState([]);
@@ -213,9 +213,11 @@ export default function CalendarPage() {
                 <td>{ev.description || "—"}</td>
                 {!isViewer && (
                   <td>
-                    <button className="btn btn-danger" onClick={() => handleDelete(ev.id)}>
-                      <Trash2 size={15} />
-                    </button>
+                    {(ev.created_by === user?.id || activeOrg.role === "admin") && (
+                      <button className="btn btn-danger" onClick={() => handleDelete(ev.id)}>
+                        <Trash2 size={15} />
+                      </button>
+                    )}
                   </td>
                 )}
               </tr>

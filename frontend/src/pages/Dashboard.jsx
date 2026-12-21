@@ -13,7 +13,7 @@ export default function Dashboard() {
       .get(`/workspace/analytics/?organization=${activeOrg.id}`)
       .then((res) => setAnalytics(res.data))
       .catch(() => {});
-  }, [activeOrg]);
+  }, [activeOrg?.id]);
 
   if (!activeOrg) {
     return (

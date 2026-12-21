@@ -65,10 +65,11 @@ export default function Backlog() {
 
   useEffect(() => {
     fetchAll(searchParams.get("project") || selectedProjectId);
-  }, [activeOrg]);
+  }, [activeOrg?.id]);
 
   const handleProjectChange = (pid) => {
     setSelectedProjectId(pid);
+    setQuickSubgoal("");
     if (pid) setSearchParams({ project: pid });
     else setSearchParams({});
     fetchAll(pid);
@@ -137,6 +138,8 @@ export default function Backlog() {
   const activeOrPlannedSprints = sprints.filter((s) => s.status !== "completed");
   const backlogTasks = tasks.filter((t) => !t.parent && !t.sprint);
   const selectedTask = tasks.find((t) => t.id === selectedTaskId) || null;
+  const selectedProject = projects.find((p) => String(p.id) === String(selectedProjectId)) || null;
+  const canManageSprints = !isViewer && (activeOrg.role === "admin" || selectedProject?.lead === user?.id);
 
   const renderIssueRow = (t) => (
     <tr key={t.id} style={{ cursor: "pointer" }} onClick={() => setSelectedTaskId(t.id)}>
@@ -180,7 +183,7 @@ export default function Backlog() {
               <option key={p.id} value={p.id}>{p.key} — {p.name}</option>
             ))}
           </select>
-          {!isViewer && selectedProjectId && (
+          {canManageSprints && selectedProjectId && (
             <button className="btn btn-primary" onClick={() => setShowSprintForm(!showSprintForm)}>
               <Plus size={16} /> Create Sprint
             </button>
@@ -194,7 +197,7 @@ export default function Backlog() {
         <div className="card">Create a Project in the Projects tab first to plan Sprints and Backlogs.</div>
       )}
 
-      {showSprintForm && !isViewer && selectedProjectId && (
+      {showSprintForm && canManageSprints && selectedProjectId && (
         <div className="card">
           <h3 style={{ marginBottom: "1rem", color: "var(--blue-900)" }}>New Sprint</h3>
           <form onSubmit={handleCreateSprint} className="grid-2">
@@ -245,7 +248,7 @@ export default function Backlog() {
                 )}
               </div>
 
-              {!isViewer && s.status !== "completed" && (
+              {canManageSprints && s.status !== "completed" && (
                 <div style={{ display: "flex", gap: "0.5rem" }}>
                   {s.status === "planned" && (
                     <button className="btn btn-primary" onClick={() => handleSprintAction(s.id, "start")}>

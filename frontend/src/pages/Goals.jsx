@@ -190,6 +190,7 @@ export default function Goals() {
         const isExpanded = expandedGoalId === g.id;
         const canManageMembers = !isViewer && (g.owner === user?.id || activeOrg.role === "admin");
         const existingUserIds = new Set((g.members || []).map((m) => m.user));
+        const canEditSubgoals = !isViewer && (canManageMembers || existingUserIds.has(user?.id));
         const availableMembers = orgMembers.filter((m) => !existingUserIds.has(m.user));
 
         return (
@@ -220,7 +221,7 @@ export default function Goals() {
                   {isExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
                   Sub-Goals & Members
                 </button>
-                {!isViewer && (
+                {canManageMembers && (
                   <>
                     <button className="btn btn-secondary" onClick={() => handleEdit(g)}><Edit3 size={15} /></button>
                     <button className="btn btn-danger" onClick={() => handleDelete(g.id)}><Trash2 size={15} /></button>
@@ -239,7 +240,7 @@ export default function Goals() {
                         <div>
                           <strong>{sg.title}</strong> <span className="badge">{sg.task_count} tasks</span>
                         </div>
-                        {!isViewer && (
+                        {canEditSubgoals && (
                           <button className="btn btn-danger" style={{ padding: "0.25rem 0.45rem" }} onClick={() => handleDeleteSubgoal(sg.id)}>
                             <Trash2 size={13} />
                           </button>
@@ -248,7 +249,7 @@ export default function Goals() {
                     ))}
                     {goalSubgoals.length === 0 && <div style={{ fontSize: "0.84rem", color: "#64748b" }}>No sub-goals yet.</div>}
                   </div>
-                  {!isViewer && (
+                  {canEditSubgoals && (
                     <form onSubmit={(e) => handleAddSubgoal(e, g.id)} style={{ display: "flex", gap: "0.4rem" }}>
                       <input className="form-control" style={{ padding: "0.4rem 0.65rem", fontSize: "0.85rem" }} value={subgoalTitle} onChange={(e) => setSubgoalTitle(e.target.value)} placeholder="New sub-goal title..." />
                       <button type="submit" className="btn btn-primary"><Plus size={14} /> Add</button>

@@ -143,8 +143,8 @@ export default function Organizations() {
           <button
             className="btn btn-danger"
             style={{ padding: "0.4rem 0.75rem", fontSize: "0.82rem" }}
-            onClick={() => {
-              logout();
+            onClick={async () => {
+              await logout();
               navigate("/login");
             }}
           >

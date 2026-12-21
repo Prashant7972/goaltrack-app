@@ -46,11 +46,21 @@ export function AuthProvider({ children }) {
     selectOrg(activeOrg ? list.find((o) => o.id === activeOrg.id) || list[0] : list[0]);
   };
 
-  const logout = () => {
-    api.post("/auth/logout/", {}).catch(() => {});
-    setAccessToken(null);
-    setUser(null);
-    selectOrg(null);
+  const logout = async () => {
+    try {
+      await api.post("/auth/logout/", {});
+    } catch (err) {
+      if (err?.response?.status === 401) {
+        const refreshed = await refreshAccessToken();
+        if (refreshed) {
+          await api.post("/auth/logout/", {}).catch(() => {});
+        }
+      }
+    } finally {
+      setAccessToken(null);
+      setUser(null);
+      selectOrg(null);
+    }
   };
 
   return (

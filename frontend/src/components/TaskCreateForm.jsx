@@ -21,7 +21,7 @@ export default function TaskCreateForm({
   });
   const selectedSubgoalObj = subgoals.find((sg) => String(sg.id) === String(form.subgoal));
   const selectedGoalObj = goals.find((g) => g.id === selectedSubgoalObj?.goal);
-  const canAssignOthers = !selectedGoalObj || selectedGoalObj.owner === user?.id || activeOrg.role === "admin";
+  const canAssignOthers = !selectedGoalObj || selectedGoalObj.owner === user?.id;
   const goalMembersList = selectedGoalObj?.members || [];
 
   return (
@@ -76,7 +76,7 @@ export default function TaskCreateForm({
                 ...form,
                 subgoal: e.target.value,
                 project: g ? String(g.project) : form.project,
-                assignee: g && g.owner !== user?.id && activeOrg.role !== "admin" ? String(user?.id) : form.assignee || String(user?.id),
+                assignee: g && g.owner !== user?.id ? String(user?.id) : form.assignee || String(user?.id),
               });
             }}
             required

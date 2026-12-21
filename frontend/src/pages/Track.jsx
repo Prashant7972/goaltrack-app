@@ -4,7 +4,7 @@ import api, { runApi } from "../api";
 import { useAuth } from "../context/AuthContext";
 
 export default function Track() {
-  const { activeOrg } = useAuth();
+  const { activeOrg, user } = useAuth();
   const [logs, setLogs] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [form, setForm] = useState({ task: "", hours: "", date: new Date().toISOString().slice(0, 10), note: "" });
@@ -136,9 +136,11 @@ export default function Track() {
                 <td>{l.note || "—"}</td>
                 {!isViewer && (
                   <td>
-                    <button className="btn btn-danger" onClick={() => handleDelete(l.id)}>
-                      <Trash2 size={15} />
-                    </button>
+                    {(l.user === user?.id || activeOrg.role === "admin") && (
+                      <button className="btn btn-danger" onClick={() => handleDelete(l.id)}>
+                        <Trash2 size={15} />
+                      </button>
+                    )}
                   </td>
                 )}
               </tr>

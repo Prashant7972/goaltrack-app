@@ -9,8 +9,11 @@ export default function TaskSidebarFields({
   projects,
   sprints,
   subgoals,
+  user,
   isViewer,
 }) {
+  const goalObj = goals.find((g) => g.id === task.goal_id);
+  const canReassign = !isViewer && goalObj?.owner === user?.id;
   return (
     <div style={{ background: "#f8fafc", padding: "1rem", borderRadius: "10px", border: "1px solid #e2e8f0", height: "fit-content" }}>
       <div className="form-group">
@@ -40,9 +43,9 @@ export default function TaskSidebarFields({
         </select>
       </div>
       <div className="form-group">
-        <label>Assignee</label>
-        <select className="form-control" value={form.assignee} onChange={(e) => setForm({ ...form, assignee: e.target.value })} disabled={isViewer}>
-          {(goals.find((g) => g.id === task.goal_id)?.members || members).map((m) => (
+        <label>Assignee {canReassign ? "" : "(Goal Owner Only)"}</label>
+        <select className="form-control" value={form.assignee} onChange={(e) => setForm({ ...form, assignee: e.target.value })} disabled={!canReassign}>
+          {(goalObj?.members || members).map((m) => (
             <option key={m.user} value={m.user}>{m.user_name}</option>
           ))}
         </select>

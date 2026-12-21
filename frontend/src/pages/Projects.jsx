@@ -5,7 +5,7 @@ import api, { runApi } from "../api";
 import { useAuth } from "../context/AuthContext";
 
 export default function Projects() {
-  const { activeOrg } = useAuth();
+  const { activeOrg, user } = useAuth();
   const [projects, setProjects] = useState([]);
   const [members, setMembers] = useState([]);
   const [showCreate, setShowCreate] = useState(false);
@@ -13,6 +13,7 @@ export default function Projects() {
   const [error, setError] = useState("");
   const navigate = useNavigate();
   const isViewer = activeOrg?.role === "viewer";
+  const isAdmin = activeOrg?.role === "admin";
 
   const fetchData = () => {
     if (!activeOrg) return;
@@ -58,7 +59,7 @@ export default function Projects() {
     <div>
       <div className="page-header">
         <h2>Projects</h2>
-        {!isViewer && (
+        {isAdmin && (
           <button className="btn btn-primary" onClick={() => setShowCreate(!showCreate)}>
             <Plus size={16} /> Create Project
           </button>
@@ -67,7 +68,7 @@ export default function Projects() {
 
       {error && <div className="alert alert-error">{error}</div>}
 
-      {showCreate && !isViewer && (
+      {showCreate && isAdmin && (
         <div className="card">
           <h3 style={{ marginBottom: "1rem", color: "var(--blue-900)" }}>New Project</h3>
           <form onSubmit={handleCreate} className="grid-2">
@@ -130,7 +131,7 @@ export default function Projects() {
                   <span className="badge" style={{ background: "#2563eb", color: "#fff" }}>{p.key}</span>
                   <strong style={{ fontSize: "1.08rem", color: "#0f172a" }}>{p.name}</strong>
                 </div>
-                {!isViewer && (
+                {!isViewer && (isAdmin || p.lead === user?.id) && (
                   <button className="btn btn-danger" style={{ padding: "0.35rem 0.5rem" }} onClick={() => handleDelete(p.id)}>
                     <Trash2 size={14} />
                   </button>

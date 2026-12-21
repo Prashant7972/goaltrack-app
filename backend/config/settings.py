@@ -117,6 +117,12 @@ else:
     }
 
 POSTGRES_DB = os.getenv("POSTGRES_DB", "").strip()
+if not DEBUG and not _is_test:
+    if not REDIS_URL:
+        raise ImproperlyConfigured("REDIS_URL must be set when DEBUG is False.")
+    if not POSTGRES_DB:
+        raise ImproperlyConfigured("POSTGRES_DB must be set when DEBUG is False.")
+
 if POSTGRES_DB:
     DATABASES = {
         "default": {

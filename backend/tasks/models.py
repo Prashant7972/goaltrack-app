@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 from goals.models import SubGoal
 from organizations.models import Organization
 from projects.models import Project, Sprint
@@ -16,6 +17,12 @@ class Task(models.Model):
         (STATUS_IN_REVIEW, "In Review"),
         (STATUS_DONE, "Done"),
     ]
+    STATUS_PROGRESS = {
+        STATUS_TODO: 0,
+        STATUS_IN_PROGRESS: 50,
+        STATUS_IN_REVIEW: 75,
+        STATUS_DONE: 100,
+    }
     PRIORITY_CHOICES = [
         ("low", "Low"),
         ("medium", "Medium"),
@@ -49,10 +56,45 @@ class Task(models.Model):
     story_points = models.PositiveIntegerField(null=True, blank=True)
     labels = models.CharField(max_length=255, blank=True)
     due_date = models.DateField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["-created_at"]
+
+    def save(self, *args, **kwargs):
+        if self.status == self.STATUS_DONE and self.completed_at is None:
+            self.completed_at = timezone.now()
+            if "update_fields" in kwargs and kwargs["update_fields"] is not None:
+                kwargs["update_fields"] = list(set(kwargs["update_fields"]) | {"completed_at"})
+        elif self.status != self.STATUS_DONE and self.completed_at is not None:
+            self.completed_at = None
+            if "update_fields" in kwargs and kwargs["update_fields"] is not None:
+                kwargs["update_fields"] = list(set(kwargs["update_fields"]) | {"completed_at"})
+        super().save(*args, **kwargs)
+
+    def get_completion_percent(self, subtask_total=None, subtask_done=None):
+        if self.status == self.STATUS_DONE:
+            return 100
+        if subtask_total is None:
+            subtask_total = self.subtasks.count()
+            subtask_done = self.subtasks.filter(status=self.STATUS_DONE).count() if subtask_total else 0
+        if subtask_total > 0:
+            return round((subtask_done / subtask_total) * 100)
+        return self.STATUS_PROGRESS.get(self.status, 0)
+
+    def get_deadline_status(self, today=None):
+        today = today or timezone.now().date()
+        if self.status == self.STATUS_DONE:
+            if not self.due_date:
+                return "completed"
+            if self.completed_at is None:
+                return "completed"
+            completed_date = timezone.localtime(self.completed_at).date()
+            return "completed_on_time" if completed_date <= self.due_date else "completed_late"
+        if self.due_date and self.due_date < today:
+            return "overdue"
+        return "in_progress"
 
     def __str__(self):
         return f"{self.issue_key or self.id}: {self.title}"

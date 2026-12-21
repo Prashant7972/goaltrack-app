@@ -36,6 +36,16 @@ export default function Dashboard() {
   const workload = analytics?.assignee_workload || [];
   const totalTasks = analytics?.total_tasks || 0;
   const status = analytics?.status_counts || { todo: 0, in_progress: 0, in_review: 0, done: 0 };
+  const summary = analytics?.completion_summary || {
+    done_tasks: 0,
+    completed_on_time: 0,
+    completed_late: 0,
+    overdue_incomplete: 0,
+    tasks_with_deadline: 0,
+    completion_rate: 0,
+    on_time_success_ratio: null,
+    avg_completeness: 0,
+  };
 
   const pct = (count) => (totalTasks > 0 ? Math.round((count / totalTasks) * 100) : 0);
 
@@ -69,6 +79,45 @@ export default function Dashboard() {
           <div style={{ color: "#64748b", fontSize: "0.82rem" }}>Logged Hours</div>
           <div style={{ fontSize: "1.8rem", fontWeight: 700, color: "#16a34a" }}>
             {(analytics?.total_logged_hours ?? 0).toFixed(1)}h
+          </div>
+        </div>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "1rem", marginBottom: "1.25rem" }}>
+        <div className="card" style={{ marginBottom: 0 }}>
+          <div style={{ color: "#64748b", fontSize: "0.82rem" }}>Completion Rate</div>
+          <div style={{ fontSize: "1.7rem", fontWeight: 700, color: "#16a34a" }}>
+            {summary.completion_rate.toFixed(1)}%
+          </div>
+          <div style={{ fontSize: "0.75rem", color: "#64748b" }}>
+            {summary.done_tasks}/{totalTasks} tasks completed
+          </div>
+        </div>
+        <div className="card" style={{ marginBottom: 0 }}>
+          <div style={{ color: "#64748b", fontSize: "0.82rem" }}>On-Time Success Ratio</div>
+          <div style={{ fontSize: "1.7rem", fontWeight: 700, color: "#1d4ed8" }}>
+            {summary.on_time_success_ratio === null ? "—" : `${summary.on_time_success_ratio.toFixed(1)}%`}
+          </div>
+          <div style={{ fontSize: "0.75rem", color: "#64748b" }}>
+            {summary.completed_on_time}/{summary.tasks_with_deadline} deadlined tasks on time
+          </div>
+        </div>
+        <div className="card" style={{ marginBottom: 0 }}>
+          <div style={{ color: "#64748b", fontSize: "0.82rem" }}>Avg. Completeness</div>
+          <div style={{ fontSize: "1.7rem", fontWeight: 700, color: "#7c3aed" }}>
+            {summary.avg_completeness.toFixed(1)}%
+          </div>
+          <div style={{ fontSize: "0.75rem", color: "#64748b" }}>
+            Subtask / status progress across tasks
+          </div>
+        </div>
+        <div className="card" style={{ marginBottom: 0 }}>
+          <div style={{ color: "#64748b", fontSize: "0.82rem" }}>Late / Overdue</div>
+          <div style={{ fontSize: "1.7rem", fontWeight: 700, color: "#dc2626" }}>
+            {summary.completed_late} / {summary.overdue_incomplete}
+          </div>
+          <div style={{ fontSize: "0.75rem", color: "#64748b" }}>
+            Completed late / still overdue
           </div>
         </div>
       </div>
@@ -160,33 +209,45 @@ export default function Dashboard() {
         </div>
 
         <div className="card">
-          <h3 style={{ fontSize: "1rem", color: "#0f172a" }}>Team Workload</h3>
+          <h3 style={{ fontSize: "1rem", color: "#0f172a" }}>Team Workload & Success Ratio</h3>
           <p style={{ fontSize: "0.8rem", color: "#64748b", marginBottom: "1rem" }}>
-            Open vs. done issues and estimates per assignee
+            Completed, on-time, late, overdue, and completeness percentage per assignee
           </p>
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Member</th>
-                <th>Open</th>
-                <th>Done</th>
-                <th>Est.</th>
-              </tr>
-            </thead>
-            <tbody>
-              {workload.map((w) => (
-                <tr key={w.name}>
-                  <td><strong>{w.name}</strong></td>
-                  <td>{w.open_tasks}</td>
-                  <td>{w.done_tasks}</td>
-                  <td>{w.estimated_hours.toFixed(1)}h · {w.story_points} pts</td>
+          <div style={{ overflowX: "auto" }}>
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Member</th>
+                  <th>Done/Total</th>
+                  <th>On-Time</th>
+                  <th>Late/Overdue</th>
+                  <th>Avg %</th>
+                  <th>Success Ratio</th>
                 </tr>
-              ))}
-              {workload.length === 0 && (
-                <tr><td colSpan="4" style={{ color: "#64748b" }}>No tasks yet.</td></tr>
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {workload.map((w) => (
+                  <tr key={w.name}>
+                    <td><strong>{w.name}</strong></td>
+                    <td>{w.done_tasks}/{w.total_tasks ?? w.open_tasks + w.done_tasks} ({w.completion_rate ?? 0}%)</td>
+                    <td>{w.completed_on_time ?? 0}</td>
+                    <td>{w.completed_late ?? 0} / {w.overdue_tasks ?? 0}</td>
+                    <td>{w.avg_completeness ?? 0}%</td>
+                    <td>
+                      <strong>
+                        {w.on_time_success_ratio === null || w.on_time_success_ratio === undefined
+                          ? "—"
+                          : `${w.on_time_success_ratio}%`}
+                      </strong>
+                    </td>
+                  </tr>
+                ))}
+                {workload.length === 0 && (
+                  <tr><td colSpan="6" style={{ color: "#64748b" }}>No tasks yet.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </div>

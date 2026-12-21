@@ -1,5 +1,6 @@
+from collections import defaultdict
 from datetime import timedelta
-from django.db.models import Case, IntegerField, Q, Sum, When
+from django.db.models import Q, Sum
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
@@ -60,6 +61,54 @@ class TimeLogViewSet(OrgScopedViewSet):
         super().perform_destroy(instance)
 
 
+def _compute_completion_metrics(task_list, subtask_counts, today):
+    total = len(task_list)
+    done_total = 0
+    completed_on_time = 0
+    completed_late = 0
+    completed_no_deadline = 0
+    overdue_incomplete = 0
+    pending_active = 0
+    tasks_with_deadline = 0
+    completeness_sum = 0
+
+    for t in task_list:
+        sub_total, sub_done = subtask_counts.get(t.id, (0, 0))
+        completeness_sum += t.get_completion_percent(subtask_total=sub_total, subtask_done=sub_done)
+        ds = t.get_deadline_status(today=today)
+        if t.due_date:
+            tasks_with_deadline += 1
+        if t.status == Task.STATUS_DONE:
+            done_total += 1
+        if ds == "completed_on_time":
+            completed_on_time += 1
+        elif ds == "completed_late":
+            completed_late += 1
+        elif ds == "completed":
+            completed_no_deadline += 1
+        elif ds == "overdue":
+            overdue_incomplete += 1
+        else:
+            pending_active += 1
+
+    return {
+        "total_tasks": total,
+        "done_tasks": done_total,
+        "open_tasks": total - done_total,
+        "completed_on_time": completed_on_time,
+        "completed_late": completed_late,
+        "completed_no_deadline": completed_no_deadline,
+        "overdue_incomplete": overdue_incomplete,
+        "pending_active": pending_active,
+        "tasks_with_deadline": tasks_with_deadline,
+        "completion_rate": round((done_total / total) * 100, 1) if total else 0.0,
+        "on_time_success_ratio": (
+            round((completed_on_time / tasks_with_deadline) * 100, 1) if tasks_with_deadline else None
+        ),
+        "avg_completeness": round(completeness_sum / total, 1) if total else 0.0,
+    }
+
+
 class WorkspaceAnalyticsView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -89,17 +138,29 @@ class WorkspaceAnalyticsView(APIView):
             for d in days
         ]
 
-        tasks = Task.objects.filter(organization_id=org_id).filter(
-            Q(assignee=request.user) | Q(subgoal__goal__owner=request.user)
+        tasks_qs = (
+            Task.objects.filter(organization_id=org_id)
+            .filter(Q(assignee=request.user) | Q(subgoal__goal__owner=request.user))
+            .select_related("assignee")
         )
-        total_tasks = tasks.count()
+        task_list = list(tasks_qs)
+        total_tasks = len(task_list)
         status_counts = {
-            "todo": tasks.filter(status=Task.STATUS_TODO).count(),
-            "in_progress": tasks.filter(status=Task.STATUS_IN_PROGRESS).count(),
-            "in_review": tasks.filter(status=Task.STATUS_IN_REVIEW).count(),
-            "done": tasks.filter(status=Task.STATUS_DONE).count(),
+            "todo": sum(1 for t in task_list if t.status == Task.STATUS_TODO),
+            "in_progress": sum(1 for t in task_list if t.status == Task.STATUS_IN_PROGRESS),
+            "in_review": sum(1 for t in task_list if t.status == Task.STATUS_IN_REVIEW),
+            "done": sum(1 for t in task_list if t.status == Task.STATUS_DONE),
         }
-        total_estimated_hours = float(tasks.aggregate(total=Sum("duration_hours"))["total"] or 0)
+
+        subtask_counts = defaultdict(lambda: [0, 0])
+        for t in task_list:
+            if t.parent_id:
+                subtask_counts[t.parent_id][0] += 1
+                if t.status == Task.STATUS_DONE:
+                    subtask_counts[t.parent_id][1] += 1
+
+        completion_summary = _compute_completion_metrics(task_list, subtask_counts, today)
+        total_estimated_hours = float(sum(t.duration_hours or 0 for t in task_list))
         total_logged_hours = float(visible_logs.aggregate(total=Sum("hours"))["total"] or 0)
         total_goals = Goal.objects.filter(organization_id=org_id).count()
 
@@ -108,40 +169,45 @@ class WorkspaceAnalyticsView(APIView):
         ).select_related("project")[:6]
         sprint_velocity = []
         for s in reversed(list(completed_sprints)):
-            sprint_tasks = tasks.filter(sprint=s)
+            sprint_tasks = [t for t in task_list if t.sprint_id == s.id]
             sprint_velocity.append(
                 {
                     "id": s.id,
                     "name": f"{s.project.key}: {s.name}",
-                    "total_points": int(sprint_tasks.aggregate(total=Sum("story_points"))["total"] or 0),
-                    "completed_points": int(
-                        sprint_tasks.filter(status=Task.STATUS_DONE).aggregate(total=Sum("story_points"))["total"] or 0
+                    "total_points": sum(t.story_points or 0 for t in sprint_tasks),
+                    "completed_points": sum(
+                        t.story_points or 0 for t in sprint_tasks if t.status == Task.STATUS_DONE
                     ),
-                    "completed_tasks": sprint_tasks.filter(status=Task.STATUS_DONE).count(),
-                    "total_tasks": sprint_tasks.count(),
+                    "completed_tasks": sum(1 for t in sprint_tasks if t.status == Task.STATUS_DONE),
+                    "total_tasks": len(sprint_tasks),
                 }
             )
 
-        workload_rows = (
-            tasks.values("assignee__full_name")
-            .annotate(
-                open_tasks=Sum(Case(When(~Q(status=Task.STATUS_DONE), then=1), default=0, output_field=IntegerField())),
-                done_tasks=Sum(Case(When(status=Task.STATUS_DONE, then=1), default=0, output_field=IntegerField())),
-                estimated_hours=Sum("duration_hours"),
-                story_points=Sum("story_points"),
+        grouped_by_assignee = defaultdict(list)
+        for t in task_list:
+            name = t.assignee.full_name if t.assignee else "Unassigned"
+            grouped_by_assignee[name].append(t)
+
+        assignee_workload = []
+        for name, user_tasks in grouped_by_assignee.items():
+            metrics = _compute_completion_metrics(user_tasks, subtask_counts, today)
+            assignee_workload.append(
+                {
+                    "name": name,
+                    "open_tasks": metrics["open_tasks"],
+                    "done_tasks": metrics["done_tasks"],
+                    "total_tasks": metrics["total_tasks"],
+                    "completed_on_time": metrics["completed_on_time"],
+                    "completed_late": metrics["completed_late"],
+                    "overdue_tasks": metrics["overdue_incomplete"],
+                    "completion_rate": metrics["completion_rate"],
+                    "on_time_success_ratio": metrics["on_time_success_ratio"],
+                    "avg_completeness": metrics["avg_completeness"],
+                    "estimated_hours": float(sum(t.duration_hours or 0 for t in user_tasks)),
+                    "story_points": sum(t.story_points or 0 for t in user_tasks),
+                }
             )
-            .order_by("-open_tasks")
-        )
-        assignee_workload = [
-            {
-                "name": row["assignee__full_name"] or "Unassigned",
-                "open_tasks": row["open_tasks"] or 0,
-                "done_tasks": row["done_tasks"] or 0,
-                "estimated_hours": float(row["estimated_hours"] or 0),
-                "story_points": int(row["story_points"] or 0),
-            }
-            for row in workload_rows
-        ]
+        assignee_workload.sort(key=lambda r: (-r["open_tasks"], r["name"]))
 
         return Response(
             {
@@ -149,6 +215,7 @@ class WorkspaceAnalyticsView(APIView):
                 "total_tasks": total_tasks,
                 "total_goals": total_goals,
                 "status_counts": status_counts,
+                "completion_summary": completion_summary,
                 "total_estimated_hours": total_estimated_hours,
                 "total_logged_hours": total_logged_hours,
                 "sprint_velocity": sprint_velocity,

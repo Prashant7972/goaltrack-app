@@ -19,12 +19,14 @@ class TaskSerializer(serializers.ModelSerializer):
     logged_hours = serializers.SerializerMethodField()
     subtask_count = serializers.SerializerMethodField()
     completed_subtask_count = serializers.SerializerMethodField()
+    completion_percent = serializers.SerializerMethodField()
+    deadline_status = serializers.SerializerMethodField()
     comment_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Task
         fields = "__all__"
-        read_only_fields = ("id", "issue_key", "created_by", "created_at")
+        read_only_fields = ("id", "issue_key", "created_by", "completed_at", "created_at")
 
     def get_display_key(self, obj):
         return obj.issue_key or f"ISSUE-{obj.id}"
@@ -44,6 +46,15 @@ class TaskSerializer(serializers.ModelSerializer):
 
     def get_completed_subtask_count(self, obj):
         return self._visible_subtasks(obj).filter(status=Task.STATUS_DONE).count()
+
+    def get_completion_percent(self, obj):
+        visible = self._visible_subtasks(obj)
+        total = visible.count()
+        done = visible.filter(status=Task.STATUS_DONE).count() if total else 0
+        return obj.get_completion_percent(subtask_total=total, subtask_done=done)
+
+    def get_deadline_status(self, obj):
+        return obj.get_deadline_status()
 
     def get_comment_count(self, obj):
         return obj.comments.count()

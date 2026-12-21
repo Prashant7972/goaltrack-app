@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Building2, Check, Copy, LogOut, Plus, Settings, Trash2, Users, X } from "lucide-react";
+import { Building2, LogOut, Plus } from "lucide-react";
 import api, { runApi } from "../api";
 import { useAuth } from "../context/AuthContext";
+import OrgCard from "../components/OrgCard";
+import OrgManagePanel from "../components/OrgManagePanel";
 import UserAvatar from "../components/UserAvatar";
 
 export default function Organizations() {
@@ -218,104 +220,17 @@ export default function Organizations() {
           </div>
         )}
 
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))",
-            gap: "1.15rem",
-          }}
-        >
-          {portalOrgs.map((org) => {
-            const isMember = org.membership_status === "member";
-            const isPending = org.membership_status === "pending";
-            const isActive = activeOrg?.id === org.id;
-
-            return (
-              <div
-                key={org.id}
-                className="card"
-                style={{
-                  marginBottom: 0,
-                  display: "flex",
-                  flexDirection: "column",
-                  justifyContent: "space-between",
-                  border: isActive ? "1.5px solid #2563eb" : "1px solid #e2e8f0",
-                }}
-              >
-                <div>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.5rem", marginBottom: "0.5rem" }}>
-                    <h3 style={{ fontSize: "1.05rem", color: "#0f172a" }}>{org.name}</h3>
-                    {isMember && isActive && (
-                      <span className="badge" style={{ background: "#dcfce7", color: "#166534" }}>Active Space</span>
-                    )}
-                    {isPending && (
-                      <span className="badge" style={{ background: "#fef9c3", color: "#854d0e" }}>Application Pending</span>
-                    )}
-                    {!isMember && !isPending && (
-                      <span className="badge" style={{ background: "#f1f5f9", color: "#64748b" }}>Access Restricted</span>
-                    )}
-                  </div>
-
-                  <p style={{ fontSize: "0.84rem", color: "#64748b", marginBottom: "0.85rem", minHeight: "2.4rem" }}>
-                    {org.description || "Collaborative organization workspace."}
-                  </p>
-
-                  <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap", marginBottom: "1rem" }}>
-                    <span className="badge" style={{ background: "#f1f5f9", color: "#334155" }}>
-                      <Users size={11} style={{ marginRight: "3px", verticalAlign: "middle" }} />
-                      {org.member_count} {org.member_count === 1 ? "Member" : "Members"}
-                    </span>
-                    {org.owner_name && (
-                      <span className="badge" style={{ background: "#f1f5f9", color: "#334155" }}>
-                        Owner: {org.owner_name}
-                      </span>
-                    )}
-                    {org.role && (
-                      <span className="badge" style={{ textTransform: "capitalize" }}>
-                        {org.role === "admin" ? "Owner" : org.role}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
-                  {isMember ? (
-                    <>
-                      <button
-                        className="btn btn-primary"
-                        style={{ flex: 1 }}
-                        onClick={() => handleOpenWorkspace(org)}
-                      >
-                        Open Workspace
-                      </button>
-                      {org.role === "admin" && (
-                        <button
-                          className="btn btn-secondary"
-                          onClick={() => openManage(org)}
-                          title="Manage Members & Requests"
-                        >
-                          <Settings size={15} />
-                          {org.pending_requests_count > 0 && (
-                            <span style={{ background: "#dc2626", color: "#fff", borderRadius: "999px", padding: "0 5px", fontSize: "0.7rem" }}>
-                              {org.pending_requests_count}
-                            </span>
-                          )}
-                        </button>
-                      )}
-                    </>
-                  ) : isPending ? (
-                    <button className="btn btn-secondary btn-full" disabled>
-                      Application Pending (ADMIN)
-                    </button>
-                  ) : (
-                    <button className="btn btn-primary btn-full" onClick={() => handleApply(org.id)}>
-                      Apply to Join
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: "1.15rem" }}>
+          {portalOrgs.map((org) => (
+            <OrgCard
+              key={org.id}
+              org={org}
+              isActive={activeOrg?.id === org.id}
+              onOpenWorkspace={handleOpenWorkspace}
+              onManage={openManage}
+              onApply={handleApply}
+            />
+          ))}
         </div>
 
         {(portalMeta.previous || portalMeta.next) && (
@@ -341,88 +256,19 @@ export default function Organizations() {
         )}
 
         {managingOrg && (
-          <div className="card" style={{ marginTop: "1.5rem", border: "1.5px solid #2563eb" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
-              <div>
-                <h3 style={{ color: "#0f172a" }}>Manage — {managingOrg.name}</h3>
-                <span style={{ fontSize: "0.82rem", color: "#64748b" }}>
-                  Invite Code: <code>{managingOrg.invite_code}</code>{" "}
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    style={{ padding: "0.15rem 0.4rem", marginLeft: "0.25rem" }}
-                    onClick={() => {
-                      navigator.clipboard?.writeText(managingOrg.invite_code);
-                      setSuccess(`Copied invite code: ${managingOrg.invite_code}`);
-                    }}
-                  >
-                    <Copy size={12} />
-                  </button>
-                </span>
-              </div>
-              <button className="btn btn-secondary" onClick={() => setManagingOrg(null)}>Close</button>
-            </div>
-
-            {requests.length > 0 && (
-              <div style={{ marginBottom: "1.25rem" }}>
-                <h4 style={{ marginBottom: "0.5rem", color: "#1e40af" }}>Pending Join Requests</h4>
-                <table className="table">
-                  <tbody>
-                    {requests.map((r) => (
-                      <tr key={r.id}>
-                        <td><strong>{r.user_name}</strong> ({r.user_email})</td>
-                        <td style={{ display: "flex", gap: "0.4rem", justifyContent: "flex-end" }}>
-                          <button className="btn btn-primary" onClick={() => handleRequestAction(r.id, "approve")}>
-                            <Check size={14} /> Approve
-                          </button>
-                          <button className="btn btn-danger" onClick={() => handleRequestAction(r.id, "reject")}>
-                            <X size={14} /> Reject
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            <h4 style={{ marginBottom: "0.5rem", color: "#1e40af" }}>Members</h4>
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Email</th>
-                  <th>Role</th>
-                  <th>Remove</th>
-                </tr>
-              </thead>
-              <tbody>
-                {members.map((m) => (
-                  <tr key={m.id}>
-                    <td><strong>{m.user_name}</strong></td>
-                    <td>{m.user_email}</td>
-                    <td>
-                      <select
-                        className="form-control"
-                        style={{ width: "auto", padding: "0.25rem 0.5rem" }}
-                        value={m.role}
-                        onChange={(e) => handleRoleChange(m.id, e.target.value)}
-                      >
-                        <option value="admin">admin</option>
-                        <option value="member">member</option>
-                        <option value="viewer">viewer</option>
-                      </select>
-                    </td>
-                    <td>
-                      <button className="btn btn-danger" onClick={() => handleRemoveMember(m.id)}>
-                        <Trash2 size={14} />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <OrgManagePanel
+            org={managingOrg}
+            requests={requests}
+            members={members}
+            onCopyInvite={(code) => {
+              navigator.clipboard?.writeText(code);
+              setSuccess(`Copied invite code: ${code}`);
+            }}
+            onClose={() => setManagingOrg(null)}
+            onRequestAction={handleRequestAction}
+            onRoleChange={handleRoleChange}
+            onRemoveMember={handleRemoveMember}
+          />
         )}
       </div>
     </div>

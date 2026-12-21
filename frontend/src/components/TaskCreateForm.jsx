@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { COLUMNS } from "./TaskBoardView";
 
 export default function TaskCreateForm({
@@ -13,6 +14,11 @@ export default function TaskCreateForm({
   onSubmit,
   onCancel,
 }) {
+  const availableSubgoals = subgoals.filter((sg) => {
+    if (!form.project) return true;
+    const g = goals.find((x) => x.id === sg.goal);
+    return g && String(g.project) === String(form.project);
+  });
   const selectedSubgoalObj = subgoals.find((sg) => String(sg.id) === String(form.subgoal));
   const selectedGoalObj = goals.find((g) => g.id === selectedSubgoalObj?.goal);
   const canAssignOthers = !selectedGoalObj || selectedGoalObj.owner === user?.id || activeOrg.role === "admin";
@@ -36,7 +42,11 @@ export default function TaskCreateForm({
         </div>
         <div className="form-group">
           <label>Project</label>
-          <select className="form-control" value={form.project} onChange={(e) => setForm({ ...form, project: e.target.value, sprint: "" })}>
+          <select
+            className="form-control"
+            value={form.project}
+            onChange={(e) => setForm({ ...form, project: e.target.value, sprint: "", subgoal: "" })}
+          >
             <option value="">None</option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>{p.key} — {p.name}</option>
@@ -71,17 +81,21 @@ export default function TaskCreateForm({
             }}
             required
           >
-            <option value="">Select Sub-Goal...</option>
-            {subgoals
-              .filter((sg) => {
-                if (!form.project) return true;
-                const g = goals.find((x) => x.id === sg.goal);
-                return g && String(g.project) === String(form.project);
-              })
-              .map((sg) => (
-                <option key={sg.id} value={sg.id}>{sg.goal_title} → {sg.title}</option>
-              ))}
+            <option value="">
+              {availableSubgoals.length === 0 ? "No sub-goals yet..." : "Select Sub-Goal..."}
+            </option>
+            {availableSubgoals.map((sg) => (
+              <option key={sg.id} value={sg.id}>{sg.goal_title} → {sg.title}</option>
+            ))}
           </select>
+          {availableSubgoals.length === 0 && (
+            <small style={{ color: "#b45309", display: "block", marginTop: "0.25rem" }}>
+              Every issue needs a Goal and Sub-Goal first.{" "}
+              <Link to="/goals" style={{ color: "#1d4ed8", textDecoration: "underline" }}>
+                Create one in Goals (Epics)
+              </Link>.
+            </small>
+          )}
         </div>
         <div className="form-group">
           <label>Assignee {canAssignOthers ? "(Goal Member)" : "(Self Only)"}</label>

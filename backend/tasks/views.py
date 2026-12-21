@@ -1,7 +1,9 @@
+from decimal import Decimal
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, DecimalField, IntegerField, OuterRef, Q, Subquery, Sum
+from django.db.models.functions import Coalesce
 from rest_framework import viewsets
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
@@ -10,19 +12,21 @@ from goals.models import GoalMember
 from organizations.mixins import OrgScopedViewSet, parse_positive_int
 from organizations.models import Membership
 from projects.models import Project
+from tracking.models import TimeLog
 from .models import Task, TaskActivity, TaskComment
 from .serializers import TaskActivitySerializer, TaskCommentSerializer, TaskSerializer
 
 
 class TaskViewSet(OrgScopedViewSet):
     queryset = Task.objects.select_related(
-        "project", "sprint", "subgoal__goal", "assignee", "created_by"
+        "project", "sprint", "subgoal__goal", "parent", "assignee", "created_by"
     ).all()
     serializer_class = TaskSerializer
 
     def get_queryset(self):
+        user = self.request.user
         qs = super().get_queryset().filter(
-            Q(assignee=self.request.user) | Q(subgoal__goal__owner=self.request.user)
+            Q(assignee=user) | Q(subgoal__goal__owner=user)
         )
         parent_id = self.request.query_params.get("parent")
         if parent_id:
@@ -38,7 +42,43 @@ class TaskViewSet(OrgScopedViewSet):
             qs = qs.filter(sprint__isnull=True)
         elif sprint_id:
             qs = qs.filter(sprint_id=parse_positive_int(sprint_id, "sprint"))
-        return qs
+
+        visible_subtask_q = Q(parent=OuterRef("pk")) & (Q(assignee=user) | Q(subgoal__goal__owner=user))
+        logged_hours_sq = (
+            TimeLog.objects.filter(task=OuterRef("pk"))
+            .values("task")
+            .annotate(total=Sum("hours"))
+            .values("total")[:1]
+        )
+        comment_count_sq = (
+            TaskComment.objects.filter(task=OuterRef("pk"))
+            .values("task")
+            .annotate(cnt=Count("id"))
+            .values("cnt")[:1]
+        )
+        subtask_count_sq = (
+            Task.objects.filter(visible_subtask_q)
+            .values("parent")
+            .annotate(cnt=Count("id"))
+            .values("cnt")[:1]
+        )
+        completed_subtask_count_sq = (
+            Task.objects.filter(visible_subtask_q, status=Task.STATUS_DONE)
+            .values("parent")
+            .annotate(cnt=Count("id"))
+            .values("cnt")[:1]
+        )
+        return qs.annotate(
+            _logged_hours=Coalesce(
+                Subquery(logged_hours_sq, output_field=DecimalField(max_digits=10, decimal_places=2)),
+                Decimal("0"),
+            ),
+            _comment_count=Coalesce(Subquery(comment_count_sq, output_field=IntegerField()), 0),
+            _subtask_count=Coalesce(Subquery(subtask_count_sq, output_field=IntegerField()), 0),
+            _completed_subtask_count=Coalesce(
+                Subquery(completed_subtask_count_sq, output_field=IntegerField()), 0
+            ),
+        )
 
     def _allocate_issue_key(self, project):
         locked_project = Project.objects.select_for_update().get(pk=project.pk)
@@ -46,21 +86,23 @@ class TaskViewSet(OrgScopedViewSet):
         locked_project.save(update_fields=["issue_counter"])
         return f"{locked_project.key}-{locked_project.issue_counter}"
 
-    def _broadcast_board(self, org_id, task_id=None):
+    def _broadcast_board(self, org_id, recipient_ids):
         channel_layer = get_channel_layer()
-        if channel_layer:
+        if not channel_layer:
+            return
+        for uid in {uid for uid in recipient_ids if uid}:
             async_to_sync(channel_layer.group_send)(
-                f"org_{org_id}_board",
-                {"type": "board_updated", "task_id": task_id},
+                f"org_{org_id}_user_{uid}_board",
+                {"type": "board_updated"},
             )
 
     def perform_create(self, serializer):
-        membership = self._verify_org_membership(serializer.validated_data["organization"], require_write=True)
+        self._verify_org_membership(serializer.validated_data["organization"], require_write=True)
         subgoal = serializer.validated_data["subgoal"]
         goal = subgoal.goal
         assignee = serializer.validated_data["assignee"]
 
-        is_goal_owner = goal.owner_id == self.request.user.id or membership.role == Membership.ROLE_ADMIN
+        is_goal_owner = goal.owner_id == self.request.user.id
         is_goal_member = GoalMember.objects.filter(goal=goal, user=self.request.user).exists()
 
         if not is_goal_owner and not is_goal_member:
@@ -73,7 +115,7 @@ class TaskViewSet(OrgScopedViewSet):
             issue_key = self._allocate_issue_key(project)
             task = serializer.save(created_by=self.request.user, issue_key=issue_key)
             TaskActivity.objects.create(task=task, actor=self.request.user, description="created this issue")
-        self._broadcast_board(task.organization_id, task.id)
+        self._broadcast_board(task.organization_id, (task.assignee_id, goal.owner_id))
 
     def perform_update(self, serializer):
         old = serializer.instance
@@ -81,9 +123,11 @@ class TaskViewSet(OrgScopedViewSet):
         if new_org and new_org.id != old.organization_id:
             raise PermissionDenied("Cannot move records between organizations.")
 
-        membership = self._verify_org_membership(old.organization, require_write=True)
-        is_goal_owner = old.subgoal.goal.owner_id == self.request.user.id or membership.role == Membership.ROLE_ADMIN
-        if not is_goal_owner and old.assignee_id != self.request.user.id:
+        self._verify_org_membership(old.organization, require_write=True)
+        old_goal_owner_id = old.subgoal.goal.owner_id
+        old_assignee_id = old.assignee_id
+        is_goal_owner = old_goal_owner_id == self.request.user.id
+        if not is_goal_owner and old_assignee_id != self.request.user.id:
             raise PermissionDenied("You can only edit tasks allocated to you.")
         if not is_goal_owner and "assignee" in serializer.validated_data and serializer.validated_data["assignee"].id != self.request.user.id:
             raise PermissionDenied("Only the goal creator can reassign tasks to another member.")
@@ -93,7 +137,6 @@ class TaskViewSet(OrgScopedViewSet):
             new_goal = new_subgoal.goal
             can_move = (
                 new_goal.owner_id == self.request.user.id
-                or membership.role == Membership.ROLE_ADMIN
                 or GoalMember.objects.filter(goal=new_goal, user=self.request.user).exists()
             )
             if not can_move:
@@ -120,16 +163,21 @@ class TaskViewSet(OrgScopedViewSet):
             task = serializer.save(**extra)
             for desc in changes:
                 TaskActivity.objects.create(task=task, actor=self.request.user, description=desc)
-        self._broadcast_board(task.organization_id, task.id)
+        self._broadcast_board(
+            task.organization_id,
+            (old_assignee_id, old_goal_owner_id, task.assignee_id, task.subgoal.goal.owner_id),
+        )
 
     def perform_destroy(self, instance):
-        membership = self._verify_org_membership(instance.organization, require_write=True)
-        is_goal_owner = instance.subgoal.goal.owner_id == self.request.user.id or membership.role == Membership.ROLE_ADMIN
-        if not is_goal_owner and instance.assignee_id != self.request.user.id:
+        self._verify_org_membership(instance.organization, require_write=True)
+        owner_id = instance.subgoal.goal.owner_id
+        assignee_id = instance.assignee_id
+        is_goal_owner = owner_id == self.request.user.id
+        if not is_goal_owner and assignee_id != self.request.user.id:
             raise PermissionDenied("You can only delete your own task.")
-        org_id, task_id = instance.organization_id, instance.id
+        org_id = instance.organization_id
         instance.delete()
-        self._broadcast_board(org_id, task_id)
+        self._broadcast_board(org_id, (assignee_id, owner_id))
 
 
 class TaskCommentViewSet(viewsets.ModelViewSet):

@@ -91,6 +91,7 @@ def _compute_completion_metrics(task_list, subtask_counts, today):
         else:
             pending_active += 1
 
+    due_or_completed_with_deadline = completed_on_time + completed_late + overdue_incomplete
     return {
         "total_tasks": total,
         "done_tasks": done_total,
@@ -101,9 +102,12 @@ def _compute_completion_metrics(task_list, subtask_counts, today):
         "overdue_incomplete": overdue_incomplete,
         "pending_active": pending_active,
         "tasks_with_deadline": tasks_with_deadline,
+        "evaluated_deadlined_tasks": due_or_completed_with_deadline,
         "completion_rate": round((done_total / total) * 100, 1) if total else 0.0,
         "on_time_success_ratio": (
-            round((completed_on_time / tasks_with_deadline) * 100, 1) if tasks_with_deadline else None
+            round((completed_on_time / due_or_completed_with_deadline) * 100, 1)
+            if due_or_completed_with_deadline
+            else None
         ),
         "avg_completeness": round(completeness_sum / total, 1) if total else 0.0,
     }
@@ -184,16 +188,19 @@ class WorkspaceAnalyticsView(APIView):
             )
 
         grouped_by_assignee = defaultdict(list)
+        assignee_names = {}
         for t in task_list:
-            name = t.assignee.full_name if t.assignee else "Unassigned"
-            grouped_by_assignee[name].append(t)
+            key = t.assignee_id
+            assignee_names[key] = t.assignee.full_name if t.assignee else "Unassigned"
+            grouped_by_assignee[key].append(t)
 
         assignee_workload = []
-        for name, user_tasks in grouped_by_assignee.items():
+        for assignee_id, user_tasks in grouped_by_assignee.items():
             metrics = _compute_completion_metrics(user_tasks, subtask_counts, today)
             assignee_workload.append(
                 {
-                    "name": name,
+                    "assignee_id": assignee_id,
+                    "name": assignee_names[assignee_id],
                     "open_tasks": metrics["open_tasks"],
                     "done_tasks": metrics["done_tasks"],
                     "total_tasks": metrics["total_tasks"],
@@ -207,7 +214,7 @@ class WorkspaceAnalyticsView(APIView):
                     "story_points": sum(t.story_points or 0 for t in user_tasks),
                 }
             )
-        assignee_workload.sort(key=lambda r: (-r["open_tasks"], r["name"]))
+        assignee_workload.sort(key=lambda r: (-r["open_tasks"], r["name"], r["assignee_id"] or 0))
 
         return Response(
             {

@@ -99,7 +99,7 @@ export default function Dashboard() {
             {summary.on_time_success_ratio === null ? "—" : `${summary.on_time_success_ratio.toFixed(1)}%`}
           </div>
           <div style={{ fontSize: "0.75rem", color: "#64748b" }}>
-            {summary.completed_on_time}/{summary.tasks_with_deadline} deadlined tasks on time
+            {summary.completed_on_time}/{summary.evaluated_deadlined_tasks ?? summary.tasks_with_deadline} due/completed tasks on time
           </div>
         </div>
         <div className="card" style={{ marginBottom: 0 }}>
@@ -227,7 +227,7 @@ export default function Dashboard() {
               </thead>
               <tbody>
                 {workload.map((w) => (
-                  <tr key={w.name}>
+                  <tr key={w.assignee_id ?? w.name}>
                     <td><strong>{w.name}</strong></td>
                     <td>{w.done_tasks}/{w.total_tasks ?? w.open_tasks + w.done_tasks} ({w.completion_rate ?? 0}%)</td>
                     <td>{w.completed_on_time ?? 0}</td>

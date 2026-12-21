@@ -23,6 +23,7 @@ class JoinRequestSerializer(serializers.ModelSerializer):
 
 
 class OrganizationSerializer(serializers.ModelSerializer):
+    created_by = serializers.SerializerMethodField()
     owner_name = serializers.SerializerMethodField()
     role = serializers.SerializerMethodField()
     member_count = serializers.SerializerMethodField()
@@ -46,6 +47,14 @@ class OrganizationSerializer(serializers.ModelSerializer):
             "pending_requests_count",
         )
         read_only_fields = ("id", "invite_code", "created_by", "created_at")
+
+    def get_created_by(self, obj):
+        request = self.context.get("request")
+        if not request or not request.user.is_authenticated:
+            return None
+        if obj.memberships.filter(user=request.user).exists():
+            return obj.created_by_id
+        return None
 
     def get_owner_name(self, obj):
         return obj.created_by.full_name if obj.created_by else "Former Owner"
@@ -88,4 +97,4 @@ class OrganizationSerializer(serializers.ModelSerializer):
 
 
 class JoinOrganizationSerializer(serializers.Serializer):
-    invite_code = serializers.CharField(max_length=12)
+    invite_code = serializers.CharField(max_length=24)

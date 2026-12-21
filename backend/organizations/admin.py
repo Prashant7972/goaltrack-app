@@ -6,6 +6,7 @@ from .models import JoinRequest, Membership, Organization
 class OrganizationAdmin(admin.ModelAdmin):
     list_display = ("name", "created_by", "invite_code", "created_at")
     search_fields = ("name", "invite_code")
+    readonly_fields = ("invite_code", "created_at")
 
 
 @admin.register(Membership)

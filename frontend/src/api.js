@@ -1,25 +1,38 @@
-export const API_ORIGIN = import.meta.env.VITE_API_ORIGIN || "http://127.0.0.1:8000";
-export const WS_ORIGIN = API_ORIGIN.replace(/^http/, "ws");
+export const API_ORIGIN = import.meta.env.VITE_API_ORIGIN || "";
+export const WS_ORIGIN = API_ORIGIN
+  ? API_ORIGIN.replace(/^http/, "ws")
+  : `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}`;
 
+let accessToken = null;
 let refreshPromise = null;
 
-async function refreshAccessToken() {
+export function setAccessToken(token) {
+  accessToken = token || null;
+}
+
+export function getAccessToken() {
+  return accessToken;
+}
+
+export async function refreshAccessToken() {
   if (!refreshPromise) {
     refreshPromise = (async () => {
-      const refresh = localStorage.getItem("refresh_token");
-      if (!refresh) return null;
       try {
         const refRes = await fetch(`${API_ORIGIN}/api/v1/auth/token/refresh/`, {
           method: "POST",
+          credentials: "include",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ refresh }),
+          body: JSON.stringify({}),
         });
-        if (!refRes.ok) return null;
+        if (!refRes.ok) {
+          accessToken = null;
+          return null;
+        }
         const refData = await refRes.json();
-        localStorage.setItem("access_token", refData.access);
-        if (refData.refresh) localStorage.setItem("refresh_token", refData.refresh);
-        return refData.access;
+        accessToken = refData.access || null;
+        return accessToken;
       } catch {
+        accessToken = null;
         return null;
       }
     })().finally(() => {
@@ -31,12 +44,12 @@ async function refreshAccessToken() {
 
 async function request(method, path, body, retried = false) {
   const headers = {};
-  const token = localStorage.getItem("access_token");
-  if (token) headers.Authorization = `Bearer ${token}`;
+  if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
 
   const res = await fetch(`${API_ORIGIN}/api/v1${path}`, {
     method,
+    credentials: "include",
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
@@ -46,8 +59,7 @@ async function request(method, path, body, retried = false) {
     if (newAccess) {
       return request(method, path, body, true);
     }
-    localStorage.removeItem("access_token");
-    localStorage.removeItem("refresh_token");
+    accessToken = null;
     window.location.href = "/login";
     throw new Error("Session expired.");
   }

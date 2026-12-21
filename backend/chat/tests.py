@@ -87,6 +87,17 @@ class ChatGroupAndMessageTests(APITestCase):
         )
         self.assertEqual(too_long.status_code, status.HTTP_400_BAD_REQUEST)
 
+        # Message listing is paginated
+        self.client.post(
+            "/api/v1/workspace/messages/",
+            {"organization": self.org.id, "content": "Paginated message"},
+            format="json",
+        )
+        listed = self.client.get(f"/api/v1/workspace/messages/?organization={self.org.id}&group=general")
+        self.assertEqual(listed.status_code, status.HTTP_200_OK)
+        self.assertIn("results", listed.data)
+        self.assertEqual(listed.data["count"], 1)
+
 
 class ChatWebSocketTests(TransactionTestCase):
     async def test_origin_first_message_auth_rest_broadcast_and_live_removal(self):
@@ -137,6 +148,10 @@ class ChatWebSocketTests(TransactionTestCase):
         self.assertEqual((await chat_comm.receive_json_from())["content"], "From REST")
 
         await chat_comm.send_json_to({"content": "x" * (Message.MAX_CONTENT_LENGTH + 1)})
+        self.assertIn("error", await chat_comm.receive_json_from())
+
+        # Non-dict JSON returns an error instead of crashing the consumer
+        await chat_comm.send_json_to(["not", "an", "object"])
         self.assertIn("error", await chat_comm.receive_json_from())
 
         await sync_to_async(membership.delete)()

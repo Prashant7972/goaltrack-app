@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Columns3, List, Plus, Search, Trash2 } from "lucide-react";
-import api, { WS_ORIGIN, runApi } from "../api";
+import api, { WS_ORIGIN, getAccessToken, runApi } from "../api";
 import { useAuth } from "../context/AuthContext";
 import TaskBoardView, { DEADLINE_BADGES } from "../components/TaskBoardView";
 import TaskCreateForm from "../components/TaskCreateForm";
@@ -69,7 +69,7 @@ export default function Tasks() {
   useEffect(() => {
     fetchData();
     if (!activeOrg) return;
-    const token = localStorage.getItem("access_token");
+    const token = getAccessToken();
     if (!token) return;
     const ws = new WebSocket(`${WS_ORIGIN}/ws/board/${activeOrg.id}/`);
     ws.onopen = () => {

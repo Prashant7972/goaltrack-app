@@ -34,6 +34,7 @@ class OrganizationTests(APITestCase):
         self.assertEqual(portal.data["count"], 1)
         row = portal.data["results"][0]
         self.assertEqual(row["owner_name"], "Org Admin")
+        self.assertIsNone(row["created_by"])
         self.assertEqual(row["member_count"], 2)
         self.assertIsNone(row["invite_code"])
         self.assertEqual(row["membership_status"], "none")

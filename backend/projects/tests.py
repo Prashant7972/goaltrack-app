@@ -56,6 +56,43 @@ class ProjectAndSprintTests(APITestCase):
             self.client.post(f"/api/v1/workspace/sprints/{s1.id}/start/").status_code, status.HTTP_400_BAD_REQUEST
         )
 
+    def test_regular_member_cannot_create_edit_or_delete_project_or_sprint(self):
+        member = User.objects.create_user(
+            email="pmem@example.com", password="Password123!", full_name="Member", is_verified=True
+        )
+        Membership.objects.create(user=member, organization=self.org, role=Membership.ROLE_MEMBER)
+        sprint = Sprint.objects.create(organization=self.org, project=self.project, name="S-Lock")
+
+        self.client.force_authenticate(user=member)
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/workspace/projects/",
+                {"organization": self.org.id, "name": "New", "key": "NEWP"},
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.patch(
+                f"/api/v1/workspace/projects/{self.project.id}/",
+                {"name": "Renamed"},
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.delete(f"/api/v1/workspace/projects/{self.project.id}/").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.delete(f"/api/v1/workspace/sprints/{sprint.id}/").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.post(f"/api/v1/workspace/sprints/{sprint.id}/start/").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
 
 class SprintBroadcastTests(TransactionTestCase):
     async def test_sprint_complete_rolls_unfinished_tasks_and_broadcasts_board_update(self):

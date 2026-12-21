@@ -9,7 +9,8 @@ from accounts.models import User
 from goals.models import Goal, GoalMember, SubGoal
 from organizations.models import Membership, Organization
 from projects.models import Project
-from tasks.models import Task
+from tasks.models import Task, TaskComment
+from tracking.models import TimeLog
 
 
 class TaskPermissionsAndVisibilityTests(APITestCase):
@@ -287,3 +288,72 @@ class TaskPermissionsAndVisibilityTests(APITestCase):
         detail = self.client.get(f"/api/v1/workspace/tasks/{overdue.id}/").data
         self.assertEqual(detail["completion_percent"], 50)
         self.assertEqual(detail["deadline_status"], "overdue")
+
+    def test_task_list_avoids_n_plus_1_and_cartesian_inflation(self):
+        # Create 6 parent tasks each with 2 subtasks, 2 comments, and 2 time logs
+        for idx in range(6):
+            parent = Task.objects.create(
+                organization=self.org,
+                project=self.project,
+                subgoal=self.subgoal,
+                title=f"Parent {idx}",
+                assignee=self.member_a,
+                created_by=self.owner,
+                status=Task.STATUS_IN_PROGRESS,
+            )
+            for s in range(2):
+                Task.objects.create(
+                    organization=self.org,
+                    project=self.project,
+                    subgoal=self.subgoal,
+                    parent=parent,
+                    title=f"Sub {idx}-{s}",
+                    assignee=self.member_a,
+                    created_by=self.owner,
+                    status=Task.STATUS_DONE if s == 0 else Task.STATUS_TODO,
+                )
+                TaskComment.objects.create(task=parent, author=self.owner, content=f"C{s}")
+                TimeLog.objects.create(
+                    organization=self.org,
+                    user=self.member_a,
+                    task=parent,
+                    hours=1.5,
+                    date=timezone.localdate(),
+                )
+
+        self.client.force_authenticate(user=self.owner)
+        # 1 query for TaskViewSet list (with Subquery annotations) — no N+1!
+        with self.assertNumQueries(1):
+            resp = self.client.get(f"/api/v1/workspace/tasks/?organization={self.org.id}")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        parents = [t for t in resp.data if t["title"].startswith("Parent ")]
+        self.assertEqual(len(parents), 6)
+        for p in parents:
+            # Verify Subquery annotations avoid Cartesian-product multiplication
+            self.assertEqual(p["logged_hours"], 3.0)
+            self.assertEqual(p["comment_count"], 2)
+            self.assertEqual(p["subtask_count"], 2)
+            self.assertEqual(p["completed_subtask_count"], 1)
+            self.assertEqual(p["completion_percent"], 50)
+
+    def test_org_admin_who_is_not_goal_owner_cannot_create_task_for_others(self):
+        other_admin = User.objects.create_user(
+            email="otheradmin@example.com", password="Password123!", full_name="Other Admin", is_verified=True
+        )
+        Membership.objects.create(user=other_admin, organization=self.org, role=Membership.ROLE_ADMIN)
+        GoalMember.objects.create(goal=self.goal, user=other_admin)
+
+        self.client.force_authenticate(user=other_admin)
+        resp = self.client.post(
+            "/api/v1/workspace/tasks/",
+            {
+                "organization": self.org.id,
+                "project": self.project.id,
+                "subgoal": self.subgoal.id,
+                "title": "Admin Override Attempt",
+                "assignee": self.member_a.id,
+                "duration_hours": 1,
+            },
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)

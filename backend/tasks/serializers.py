@@ -32,31 +32,41 @@ class TaskSerializer(serializers.ModelSerializer):
         return obj.issue_key or f"ISSUE-{obj.id}"
 
     def get_logged_hours(self, obj):
+        if hasattr(obj, "_logged_hours"):
+            return float(obj._logged_hours or 0)
         return float(obj.time_logs.aggregate(total=Sum("hours"))["total"] or 0)
 
-    def _visible_subtasks(self, obj):
+    def _get_visible_subtask_counts(self, obj):
+        if hasattr(obj, "_subtask_count") and hasattr(obj, "_completed_subtask_count"):
+            return obj._subtask_count, obj._completed_subtask_count
+        cached = getattr(obj, "_cached_visible_subtask_counts", None)
+        if cached is not None:
+            return cached
         qs = obj.subtasks.all()
         request = self.context.get("request")
         if request and request.user.is_authenticated:
             qs = qs.filter(Q(assignee=request.user) | Q(subgoal__goal__owner=request.user))
-        return qs
+        total = qs.count()
+        done = qs.filter(status=Task.STATUS_DONE).count() if total else 0
+        obj._cached_visible_subtask_counts = (total, done)
+        return total, done
 
     def get_subtask_count(self, obj):
-        return self._visible_subtasks(obj).count()
+        return self._get_visible_subtask_counts(obj)[0]
 
     def get_completed_subtask_count(self, obj):
-        return self._visible_subtasks(obj).filter(status=Task.STATUS_DONE).count()
+        return self._get_visible_subtask_counts(obj)[1]
 
     def get_completion_percent(self, obj):
-        visible = self._visible_subtasks(obj)
-        total = visible.count()
-        done = visible.filter(status=Task.STATUS_DONE).count() if total else 0
+        total, done = self._get_visible_subtask_counts(obj)
         return obj.get_completion_percent(subtask_total=total, subtask_done=done)
 
     def get_deadline_status(self, obj):
         return obj.get_deadline_status()
 
     def get_comment_count(self, obj):
+        if hasattr(obj, "_comment_count"):
+            return obj._comment_count
         return obj.comments.count()
 
     def validate_duration_hours(self, value):

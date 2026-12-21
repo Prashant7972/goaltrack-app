@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Hash, Plus, Send, Trash2 } from "lucide-react";
-import api, { WS_ORIGIN, runApi } from "../api";
+import api, { WS_ORIGIN, getAccessToken, runApi } from "../api";
 import { useAuth } from "../context/AuthContext";
 
 export default function Messages() {
@@ -37,13 +37,14 @@ export default function Messages() {
     const loadMessages = () =>
       runApi(setError, "Failed to load messages.", async () => {
         const res = await api.get(`/workspace/messages/?organization=${activeOrg.id}&group=${selectedGroup}`);
-        if (active) setMessages(res.data);
+        const list = Array.isArray(res.data) ? res.data : res.data.results || [];
+        if (active) setMessages(list);
       });
     loadMessages();
 
     const connectSocket = () => {
       if (!active) return;
-      const token = localStorage.getItem("access_token");
+      const token = getAccessToken();
       if (!token) return;
 
       const ws = new WebSocket(`${WS_ORIGIN}/ws/chat/${activeOrg.id}/?group=${selectedGroup}`);

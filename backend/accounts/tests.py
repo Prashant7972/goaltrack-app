@@ -195,3 +195,78 @@ class AuthAndSecurityTests(APITestCase):
             format="json",
         )
         self.assertEqual(throttled.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
+    def test_otp_purpose_isolation_and_reset_revokes_outstanding_tokens(self):
+        user = User.objects.create_user(
+            email="purpose@example.com", password="OldPassword123!", full_name="Purpose", is_verified=True
+        )
+        # Login issues an active refresh token
+        login = self.client.post(
+            "/api/v1/auth/login/",
+            {"email": "purpose@example.com", "password": "OldPassword123!"},
+            format="json",
+        )
+        old_refresh = login.data["tokens"]["refresh"]
+        self.assertIn("refresh_token", login.cookies)
+        self.assertTrue(login.cookies["refresh_token"]["httponly"])
+
+        # verify_email OTP cannot be used for password reset
+        verify_otp = user.generate_otp(purpose=User.OTP_PURPOSE_VERIFY)
+        bad_reset = self.client.post(
+            "/api/v1/auth/reset-password/",
+            {"email": "purpose@example.com", "otp": verify_otp, "new_password": "NewPassword456!"},
+            format="json",
+        )
+        self.assertEqual(bad_reset.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # reset_password OTP resets password and revokes the old refresh token
+        reset_otp = user.generate_otp(purpose=User.OTP_PURPOSE_RESET)
+        ok_reset = self.client.post(
+            "/api/v1/auth/reset-password/",
+            {"email": "purpose@example.com", "otp": reset_otp, "new_password": "NewPassword456!"},
+            format="json",
+        )
+        self.assertEqual(ok_reset.status_code, status.HTTP_200_OK)
+
+        stolen_refresh = self.client.post("/api/v1/auth/token/refresh/", {"refresh": old_refresh}, format="json")
+        self.assertEqual(stolen_refresh.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_resend_otp_uniform_response_cookie_refresh_and_logout_ownership(self):
+        verified = User.objects.create_user(
+            email="ver@example.com", password="StrongPassword123!", full_name="Ver", is_verified=True
+        )
+        other = User.objects.create_user(
+            email="other@example.com", password="StrongPassword123!", full_name="Other", is_verified=True
+        )
+
+        # ResendOTPView returns identical 200 for missing and already-verified emails
+        missing_resp = self.client.post("/api/v1/auth/resend-otp/", {"email": "nope@example.com"}, format="json")
+        verified_resp = self.client.post("/api/v1/auth/resend-otp/", {"email": "ver@example.com"}, format="json")
+        self.assertEqual(missing_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(verified_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(missing_resp.data, verified_resp.data)
+
+        # Cookie-based refresh returns only access token (keeps rotated refresh inside HttpOnly cookie)
+        self.client.post(
+            "/api/v1/auth/login/",
+            {"email": "ver@example.com", "password": "StrongPassword123!"},
+            format="json",
+        )
+        cookie_refresh = self.client.post("/api/v1/auth/token/refresh/", {}, format="json")
+        self.assertEqual(cookie_refresh.status_code, status.HTTP_200_OK)
+        self.assertIn("access", cookie_refresh.data)
+        self.assertNotIn("refresh", cookie_refresh.data)
+        ver_refresh = self.client.cookies["refresh_token"].value
+
+        # Another user cannot blacklist ver's refresh token via LogoutView
+        other_client = APIClient()
+        other_login = other_client.post(
+            "/api/v1/auth/login/",
+            {"email": "other@example.com", "password": "StrongPassword123!"},
+            format="json",
+        )
+        other_client.credentials(HTTP_AUTHORIZATION=f"Bearer {other_login.data['tokens']['access']}")
+        hijack_logout = other_client.post("/api/v1/auth/logout/", {"refresh": ver_refresh}, format="json")
+        self.assertEqual(hijack_logout.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertTrue(verified.is_verified)
+        self.assertTrue(other.is_verified)

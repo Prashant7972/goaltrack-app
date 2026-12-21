@@ -4,13 +4,13 @@ from django.db import models
 
 
 def generate_invite_code():
-    return secrets.token_hex(6).upper()
+    return secrets.token_urlsafe(12)
 
 
 class Organization(models.Model):
     name = models.CharField(max_length=150)
     description = models.TextField(blank=True)
-    invite_code = models.CharField(max_length=12, unique=True, default=generate_invite_code)
+    invite_code = models.CharField(max_length=24, unique=True, default=generate_invite_code)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,

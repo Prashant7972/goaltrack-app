@@ -2,10 +2,17 @@ from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.db import IntegrityError
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.pagination import PageNumberPagination
 from organizations.mixins import OrgScopedViewSet, parse_positive_int
 from organizations.models import Membership
 from .models import ChatGroup, Message
 from .serializers import ChatGroupSerializer, MessageSerializer
+
+
+class MessagePagination(PageNumberPagination):
+    page_size = 100
+    page_size_query_param = "page_size"
+    max_page_size = 200
 
 
 class ChatGroupViewSet(OrgScopedViewSet):
@@ -39,6 +46,7 @@ class ChatGroupViewSet(OrgScopedViewSet):
 class MessageViewSet(OrgScopedViewSet):
     queryset = Message.objects.select_related("sender").all()
     serializer_class = MessageSerializer
+    pagination_class = MessagePagination
     creator_field = "sender"
     http_method_names = ["get", "post", "delete", "head", "options"]
 

@@ -191,3 +191,67 @@ class TrackingAndAnalyticsTests(APITestCase):
         self.assertEqual(row_a["overdue_tasks"], 1)
         self.assertEqual(row_a["on_time_success_ratio"], 33.3)
         self.assertEqual(row_a["avg_completeness"], 87.5)
+
+    def test_future_open_deadlines_excluded_from_success_ratio_and_duplicate_names_stay_separate(self):
+        today = date.today()
+        # Two distinct users sharing the exact same full_name
+        rahul_1 = User.objects.create_user(
+            email="rahul1@example.com", password="Password123!", full_name="Rahul Sharma", is_verified=True
+        )
+        rahul_2 = User.objects.create_user(
+            email="rahul2@example.com", password="Password123!", full_name="Rahul Sharma", is_verified=True
+        )
+        for u in (rahul_1, rahul_2):
+            Membership.objects.create(user=u, organization=self.org, role=Membership.ROLE_MEMBER)
+            GoalMember.objects.create(goal=self.goal_1, user=u)
+
+        # rahul_1: 1 completed on time + 2 future open tasks -> success ratio must be 100.0% (not 33.3%!)
+        Task.objects.create(
+            organization=self.org,
+            project=self.project,
+            subgoal=self.subgoal_1,
+            title="R1 Done On Time",
+            status=Task.STATUS_DONE,
+            assignee=rahul_1,
+            created_by=self.owner,
+            due_date=today + timedelta(days=2),
+        )
+        for idx in range(2):
+            Task.objects.create(
+                organization=self.org,
+                project=self.project,
+                subgoal=self.subgoal_1,
+                title=f"R1 Future {idx}",
+                status=Task.STATUS_TODO,
+                assignee=rahul_1,
+                created_by=self.owner,
+                due_date=today + timedelta(days=30),
+            )
+
+        # rahul_2: 1 future open task -> success ratio must be None (no due/completed deadlines yet)
+        Task.objects.create(
+            organization=self.org,
+            project=self.project,
+            subgoal=self.subgoal_1,
+            title="R2 Future Only",
+            status=Task.STATUS_TODO,
+            assignee=rahul_2,
+            created_by=self.owner,
+            due_date=today + timedelta(days=30),
+        )
+
+        self.client.force_authenticate(user=self.owner)
+        res = self.client.get(f"/api/v1/workspace/analytics/?organization={self.org.id}").data
+        # Overall evaluated deadlined tasks: only rahul_1's 1 on-time task (future tasks excluded!)
+        cs = res["completion_summary"]
+        self.assertEqual(cs["evaluated_deadlined_tasks"], 1)
+        self.assertEqual(cs["tasks_with_deadline"], 4)
+        self.assertEqual(cs["on_time_success_ratio"], 100.0)
+
+        # Both Rahul Sharma rows remain separate, keyed by assignee_id
+        rahul_rows = {r["assignee_id"]: r for r in res["assignee_workload"] if r["name"] == "Rahul Sharma"}
+        self.assertEqual(len(rahul_rows), 2)
+        self.assertEqual(rahul_rows[rahul_1.id]["total_tasks"], 3)
+        self.assertEqual(rahul_rows[rahul_1.id]["on_time_success_ratio"], 100.0)
+        self.assertEqual(rahul_rows[rahul_2.id]["total_tasks"], 1)
+        self.assertIsNone(rahul_rows[rahul_2.id]["on_time_success_ratio"])

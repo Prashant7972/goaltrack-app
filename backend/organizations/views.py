@@ -22,8 +22,8 @@ class JoinRateThrottle(SimpleRateThrottle):
     scope = "join"
 
     def get_cache_key(self, request, view):
-        ident = request.user.pk if request.user and request.user.is_authenticated else self.get_ident(request)
-        return self.cache_format % {"scope": self.scope, "ident": ident}
+        # Throttle by IP so cooperating accounts from one host cannot pool guesses.
+        return self.cache_format % {"scope": self.scope, "ident": self.get_ident(request)}
 
 
 class OrganizationViewSet(viewsets.ModelViewSet):
@@ -132,12 +132,14 @@ class OrganizationViewSet(viewsets.ModelViewSet):
     def join(self, request):
         serializer = JoinOrganizationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        code = serializer.validated_data["invite_code"].strip().upper()
+        code = serializer.validated_data["invite_code"].strip()
         with transaction.atomic():
             try:
                 org = Organization.objects.select_for_update().get(invite_code=code)
             except Organization.DoesNotExist:
-                return Response({"detail": "Invalid invite code."}, status=status.HTTP_404_NOT_FOUND)
+                org = Organization.objects.select_for_update().filter(invite_code=code.upper()).first()
+                if not org:
+                    return Response({"detail": "Invalid invite code."}, status=status.HTTP_404_NOT_FOUND)
 
             _, created = Membership.objects.get_or_create(
                 organization=org, user=request.user, defaults={"role": Membership.ROLE_MEMBER}

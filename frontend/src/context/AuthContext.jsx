@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState } from "react";
-import api from "../api";
+import api, { refreshAccessToken, setAccessToken } from "../api";
 
 const AuthContext = createContext(null);
 
@@ -15,26 +15,26 @@ export function AuthProvider({ children }) {
   };
 
   useEffect(() => {
-    if (!localStorage.getItem("access_token")) {
-      setLoading(false);
-      return;
-    }
-    Promise.all([api.get("/auth/me/"), api.get("/organizations/")])
-      .then(([meRes, orgRes]) => {
+    refreshAccessToken()
+      .then((token) => {
+        if (!token) return null;
+        return Promise.all([api.get("/auth/me/"), api.get("/organizations/")]);
+      })
+      .then((res) => {
+        if (!res) return;
+        const [meRes, orgRes] = res;
         setUser(meRes.data);
         const saved = localStorage.getItem("active_org_id");
         selectOrg(orgRes.data.find((o) => String(o.id) === saved) || orgRes.data[0]);
       })
       .catch(() => {
-        localStorage.removeItem("access_token");
-        localStorage.removeItem("refresh_token");
+        setAccessToken(null);
       })
       .finally(() => setLoading(false));
   }, []);
 
   const saveAuth = async (tokens, userData) => {
-    localStorage.setItem("access_token", tokens.access);
-    localStorage.setItem("refresh_token", tokens.refresh);
+    setAccessToken(tokens.access);
     setUser(userData);
     const orgRes = await api.get("/organizations/");
     selectOrg(orgRes.data[0]);
@@ -47,12 +47,8 @@ export function AuthProvider({ children }) {
   };
 
   const logout = () => {
-    const refresh = localStorage.getItem("refresh_token");
-    if (refresh) {
-      api.post("/auth/logout/", { refresh }).catch(() => {});
-    }
-    localStorage.removeItem("access_token");
-    localStorage.removeItem("refresh_token");
+    api.post("/auth/logout/", {}).catch(() => {});
+    setAccessToken(null);
     setUser(null);
     selectOrg(null);
   };

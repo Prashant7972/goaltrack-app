@@ -117,3 +117,29 @@ class OrganizationTests(APITestCase):
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_secondary_admin_cannot_demote_or_remove_creator(self):
+        Membership.objects.filter(pk=self.member_mem.pk).update(role=Membership.ROLE_ADMIN)
+        self.client.force_authenticate(user=self.member)
+        demote = self.client.patch(
+            f"/api/v1/organizations/{self.org.id}/members/{self.admin_mem.id}/",
+            {"role": Membership.ROLE_MEMBER},
+            format="json",
+        )
+        self.assertEqual(demote.status_code, status.HTTP_403_FORBIDDEN)
+
+        remove = self.client.delete(
+            f"/api/v1/organizations/{self.org.id}/members/{self.admin_mem.id}/remove/"
+        )
+        self.assertEqual(remove.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_portal_uses_prefetch_without_n_plus_1(self):
+        for i in range(5):
+            o = Organization.objects.create(name=f"Prefetch Org {i}", created_by=self.admin)
+            Membership.objects.create(user=self.admin, organization=o, role=Membership.ROLE_ADMIN)
+        self.client.force_authenticate(user=self.admin)
+        # 1 count + 1 org page + 1 prefetch memberships + 1 prefetch join_requests
+        with self.assertNumQueries(4):
+            resp = self.client.get("/api/v1/organizations/portal/")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data["count"], 7)

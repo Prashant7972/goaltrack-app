@@ -47,53 +47,50 @@ class OrganizationSerializer(serializers.ModelSerializer):
             "pending_requests_count",
         )
         read_only_fields = ("id", "invite_code", "created_by", "created_at")
+        extra_kwargs = {"description": {"max_length": 5000}}
 
-    def get_created_by(self, obj):
+    def _current_membership(self, obj):
         request = self.context.get("request")
         if not request or not request.user.is_authenticated:
             return None
-        if obj.memberships.filter(user=request.user).exists():
-            return obj.created_by_id
+        user_id = request.user.id
+        for m in obj.memberships.all():
+            if m.user_id == user_id:
+                return m
         return None
+
+    def get_created_by(self, obj):
+        return obj.created_by_id if self._current_membership(obj) else None
 
     def get_owner_name(self, obj):
         return obj.created_by.full_name if obj.created_by else "Former Owner"
 
     def get_invite_code(self, obj):
-        request = self.context.get("request")
-        if not request or not request.user.is_authenticated:
-            return None
-        if obj.memberships.filter(user=request.user).exists():
-            return obj.invite_code
-        return None
+        return obj.invite_code if self._current_membership(obj) else None
 
     def get_role(self, obj):
-        request = self.context.get("request")
-        if not request or not request.user.is_authenticated:
-            return None
-        membership = obj.memberships.filter(user=request.user).first()
+        membership = self._current_membership(obj)
         return membership.role if membership else None
 
     def get_member_count(self, obj):
-        return obj.memberships.count()
+        return len(obj.memberships.all())  # nosemgrep: python.sqlalchemy.performance.performance-improvements.len-all-count
 
     def get_membership_status(self, obj):
         request = self.context.get("request")
         if not request or not request.user.is_authenticated:
             return "none"
-        if obj.memberships.filter(user=request.user).exists():
+        if self._current_membership(obj):
             return "member"
-        if obj.join_requests.filter(user=request.user, status=JoinRequest.STATUS_PENDING).exists():
+        user_id = request.user.id
+        if any(r.user_id == user_id and r.status == JoinRequest.STATUS_PENDING for r in obj.join_requests.all()):
             return "pending"
         return "none"
 
     def get_pending_requests_count(self, obj):
-        request = self.context.get("request")
-        if not request or not request.user.is_authenticated:
+        membership = self._current_membership(obj)
+        if not membership or membership.role != Membership.ROLE_ADMIN:
             return 0
-        if not obj.memberships.filter(user=request.user, role=Membership.ROLE_ADMIN).exists():
-            return 0
-        return obj.join_requests.filter(status=JoinRequest.STATUS_PENDING).count()
+        return sum(1 for r in obj.join_requests.all() if r.status == JoinRequest.STATUS_PENDING)
 
 
 class JoinOrganizationSerializer(serializers.Serializer):

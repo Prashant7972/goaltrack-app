@@ -174,6 +174,9 @@ class OrganizationViewSet(viewsets.ModelViewSet):
             if not membership:
                 return Response({"detail": "Member not found."}, status=status.HTTP_404_NOT_FOUND)
 
+            if membership.user_id == org.created_by_id and request.user.id != org.created_by_id:
+                raise PermissionDenied("Only the organization creator can change their own role.")
+
             if membership.role == Membership.ROLE_ADMIN and role != Membership.ROLE_ADMIN:
                 if org.memberships.filter(role=Membership.ROLE_ADMIN).count() <= 1:
                     return Response(
@@ -194,6 +197,9 @@ class OrganizationViewSet(viewsets.ModelViewSet):
             membership = org.memberships.select_for_update().filter(id=membership_id).first()
             if not membership:
                 return Response({"detail": "Member not found."}, status=status.HTTP_404_NOT_FOUND)
+
+            if membership.user_id == org.created_by_id and request.user.id != org.created_by_id:
+                raise PermissionDenied("Only the organization creator can remove themselves.")
 
             if membership.role == Membership.ROLE_ADMIN and org.memberships.filter(role=Membership.ROLE_ADMIN).count() <= 1:
                 return Response(

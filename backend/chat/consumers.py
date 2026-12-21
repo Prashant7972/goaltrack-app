@@ -5,6 +5,7 @@ from urllib.parse import parse_qs
 
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from rest_framework_simplejwt.tokens import AccessToken
@@ -15,28 +16,58 @@ from .models import ChatGroup, Message
 User = get_user_model()
 
 
+def _atomic_counter_acquire(key, limit, timeout):
+    if cache.add(key, 1, timeout=timeout):
+        return True
+    try:
+        new_val = cache.incr(key)
+    except ValueError:
+        cache.set(key, 1, timeout=timeout)
+        return True
+    if new_val > limit:
+        try:
+            cache.decr(key)
+        except ValueError:
+            pass
+        return False
+    return True
+
+
+def _atomic_counter_release(key):
+    try:
+        new_val = cache.decr(key)
+        if new_val < 0:
+            cache.set(key, 0, timeout=15)
+    except ValueError:
+        pass
+
+
 class OrgWsMixin:
     AUTH_TIMEOUT_SECONDS = 5
     MAX_UNAUTH_PER_IP = 20
 
     def _client_ip(self):
+        num_proxies = settings.REST_FRAMEWORK.get("NUM_PROXIES", 0)
+        if num_proxies > 0:
+            for k, v in self.scope.get("headers") or []:
+                if k == b"x-forwarded-for":
+                    parts = [p.strip() for p in v.decode("latin1").split(",") if p.strip()]
+                    if len(parts) >= num_proxies:
+                        return parts[-num_proxies]
+                    break
         client = self.scope.get("client")
         return client[0] if client else "unknown"
 
     def _acquire_unauth_slot(self):
         key = f"ws_unauth:{self._client_ip()}"
-        current = cache.get(key, 0)
-        if current >= self.MAX_UNAUTH_PER_IP:
+        if not _atomic_counter_acquire(key, self.MAX_UNAUTH_PER_IP, self.AUTH_TIMEOUT_SECONDS + 10):
             return False
-        cache.set(key, current + 1, timeout=self.AUTH_TIMEOUT_SECONDS + 10)
         self._holds_unauth_slot = True
         return True
 
     def _release_unauth_slot(self):
         if getattr(self, "_holds_unauth_slot", False):
-            key = f"ws_unauth:{self._client_ip()}"
-            current = cache.get(key, 1)
-            cache.set(key, max(current - 1, 0), timeout=self.AUTH_TIMEOUT_SECONDS + 10)
+            _atomic_counter_release(f"ws_unauth:{self._client_ip()}")
             self._holds_unauth_slot = False
 
     async def _prepare_connect(self):
@@ -145,12 +176,9 @@ class OrgChatConsumer(OrgWsMixin, AsyncWebsocketConsumer):
     RATE_WINDOW_SECONDS = 10
 
     def _allow_message(self):
-        key = f"ws_msg_rate:{self.user.id}"
-        count = cache.get(key, 0)
-        if count >= self.MAX_MESSAGES_PER_WINDOW:
-            return False
-        cache.set(key, count + 1, timeout=self.RATE_WINDOW_SECONDS)
-        return True
+        return _atomic_counter_acquire(
+            f"ws_msg_rate:{self.user.id}", self.MAX_MESSAGES_PER_WINDOW, self.RATE_WINDOW_SECONDS
+        )
 
     async def _prepare_connect(self):
         query = parse_qs(self.scope["query_string"].decode())
@@ -190,7 +218,6 @@ class OrgChatConsumer(OrgWsMixin, AsyncWebsocketConsumer):
             await self.close(code=4001)
             return
 
-        # Re-verify active, verified account and live org membership/role on every message.
         membership = await self._get_membership(self.user.id, self.org_id)
         if not membership:
             await self.close(code=4003)
@@ -278,4 +305,11 @@ class OrgBoardConsumer(OrgWsMixin, AsyncWebsocketConsumer):
             await self._handle_auth(data)
 
     async def board_updated(self, event):
+        if self._token_exp is None or time.time() >= self._token_exp:
+            await self.close(code=4001)
+            return
+        membership = await self._get_membership(self.user.id, self.org_id)
+        if not membership:
+            await self.close(code=4003)
+            return
         await self.send(text_data=json.dumps({"event": "board_updated"}))

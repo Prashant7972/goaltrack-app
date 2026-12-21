@@ -22,6 +22,7 @@ class SubGoalSerializer(serializers.ModelSerializer):
         model = SubGoal
         fields = "__all__"
         read_only_fields = ("id", "created_by", "created_at")
+        extra_kwargs = {"description": {"max_length": 5000}}
 
     def validate(self, attrs):
         org = attrs.get("organization") or getattr(self.instance, "organization", None)
@@ -54,6 +55,7 @@ class GoalSerializer(serializers.ModelSerializer):
         model = Goal
         fields = "__all__"
         read_only_fields = ("id", "owner", "created_at")
+        extra_kwargs = {"description": {"max_length": 5000}}
 
     def validate_progress(self, value):
         if value < 0 or value > 100:
@@ -77,10 +79,10 @@ class GoalSerializer(serializers.ModelSerializer):
         return qs
 
     def get_member_count(self, obj):
-        return obj.memberships.count()
+        return len(obj.memberships.all())  # nosemgrep: python.sqlalchemy.performance.performance-improvements.len-all-count
 
     def get_subgoal_count(self, obj):
-        return obj.subgoals.count()
+        return len(obj.subgoals.all())  # nosemgrep: python.sqlalchemy.performance.performance-improvements.len-all-count
 
     def get_task_count(self, obj):
         return self._visible_tasks(obj).count()

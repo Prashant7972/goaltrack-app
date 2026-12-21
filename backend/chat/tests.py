@@ -159,3 +159,32 @@ class ChatWebSocketTests(TransactionTestCase):
         close_msg = await chat_comm.receive_output()
         self.assertEqual(close_msg["type"], "websocket.close")
         await chat_comm.disconnect()
+
+    async def test_board_consumer_disconnects_on_removed_membership(self):
+        from channels.layers import get_channel_layer
+
+        user = await sync_to_async(User.objects.create_user)(
+            email="wsboard@example.com", password="Password123!", full_name="WS Board", is_verified=True
+        )
+        org = await sync_to_async(Organization.objects.create)(name="WS Board Org", created_by=user)
+        membership = await sync_to_async(Membership.objects.create)(
+            user=user, organization=org, role=Membership.ROLE_MEMBER
+        )
+        token = str(AccessToken.for_user(user))
+        comm = WebsocketCommunicator(
+            application,
+            f"/ws/board/{org.id}/",
+            headers=[(b"host", b"localhost"), (b"origin", b"http://localhost")],
+        )
+        connected, _ = await comm.connect()
+        self.assertTrue(connected)
+        await comm.send_json_to({"type": "auth", "token": token})
+        self.assertEqual((await comm.receive_json_from())["type"], "auth_ok")
+
+        await sync_to_async(membership.delete)()
+        channel_layer = get_channel_layer()
+        await channel_layer.group_send(f"org_{org.id}_board_public", {"type": "board_updated"})
+        close_msg = await comm.receive_output()
+        self.assertEqual(close_msg["type"], "websocket.close")
+        self.assertEqual(close_msg["code"], 4003)
+        await comm.disconnect()

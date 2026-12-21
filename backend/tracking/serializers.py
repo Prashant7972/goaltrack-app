@@ -10,6 +10,7 @@ class CalendarEventSerializer(serializers.ModelSerializer):
         model = CalendarEvent
         fields = "__all__"
         read_only_fields = ("id", "created_by", "created_at")
+        extra_kwargs = {"description": {"max_length": 5000}}
 
 
 class TimeLogSerializer(serializers.ModelSerializer):

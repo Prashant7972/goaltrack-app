@@ -270,3 +270,21 @@ class AuthAndSecurityTests(APITestCase):
         self.assertEqual(hijack_logout.status_code, status.HTTP_403_FORBIDDEN)
         self.assertTrue(verified.is_verified)
         self.assertTrue(other.is_verified)
+
+    def test_signup_does_not_overwrite_existing_unverified_account_and_refresh_non_dict_400(self):
+        orig = User.objects.create_user(
+            email="victim@example.com", password="OriginalPassword123!", full_name="Real Victim", is_verified=False
+        )
+        resp = self.client.post(
+            "/api/v1/auth/signup/",
+            {"email": "victim@example.com", "full_name": "Attacker Name", "password": "AttackerPassword123!"},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        orig.refresh_from_db()
+        self.assertEqual(orig.full_name, "Real Victim")
+        self.assertTrue(orig.check_password("OriginalPassword123!"))
+        self.assertFalse(orig.check_password("AttackerPassword123!"))
+
+        non_dict = self.client.post("/api/v1/auth/token/refresh/", ["not", "a", "dict"], format="json")
+        self.assertEqual(non_dict.status_code, status.HTTP_400_BAD_REQUEST)

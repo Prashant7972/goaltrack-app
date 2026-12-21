@@ -85,6 +85,8 @@ class SignupView(APIView):
         full_name = serializer.validated_data["full_name"]
         password = serializer.validated_data["password"]
 
+        raw_otp = None
+        user = None
         try:
             with transaction.atomic():
                 existing = User.objects.select_for_update().filter(email__iexact=email).first()
@@ -94,14 +96,13 @@ class SignupView(APIView):
                         status=status.HTTP_400_BAD_REQUEST,
                     )
                 if existing:
-                    existing.full_name = full_name
-                    validate_password(password, user=existing)
-                    existing.set_password(password)
-                    existing.save(update_fields=["full_name", "password"])
+                    # Do not overwrite an existing unverified account's password/name (prevents pre-account takeover).
                     user = existing
+                    if not existing.is_otp_cooldown_active(purpose=User.OTP_PURPOSE_VERIFY):
+                        raw_otp = existing.generate_otp(purpose=User.OTP_PURPOSE_VERIFY)
                 else:
                     user = User.objects.create_user(email=email, full_name=full_name, password=password)
-                raw_otp = user.generate_otp(purpose=User.OTP_PURPOSE_VERIFY)
+                    raw_otp = user.generate_otp(purpose=User.OTP_PURPOSE_VERIFY)
         except DjangoValidationError as exc:
             return Response({"password": list(exc.messages)}, status=status.HTTP_400_BAD_REQUEST)
         except IntegrityError:
@@ -110,14 +111,15 @@ class SignupView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        try:
-            _deliver_otp_email(user, raw_otp)
-        except Exception:
-            logger.exception("SMTP delivery failure on signup for user_id=%s", user.id)
-            return Response(
-                {"detail": "Account created, but verification email failed to send. Please use Resend OTP."},
-                status=status.HTTP_502_BAD_GATEWAY,
-            )
+        if raw_otp:
+            try:
+                _deliver_otp_email(user, raw_otp)
+            except Exception:
+                logger.exception("SMTP delivery failure on signup for user_id=%s", user.id)
+                return Response(
+                    {"detail": "Account created, but verification email failed to send. Please use Resend OTP."},
+                    status=status.HTTP_502_BAD_GATEWAY,
+                )
 
         return Response(
             {
@@ -229,6 +231,8 @@ class CookieTokenRefreshView(APIView):
     throttle_scope = "auth"
 
     def post(self, request):
+        if not isinstance(request.data, dict):
+            return Response({"detail": "JSON object expected."}, status=status.HTTP_400_BAD_REQUEST)
         cookie_token = request.COOKIES.get(REFRESH_COOKIE_NAME)
         body_token = request.data.get("refresh")
         raw_refresh = body_token or cookie_token

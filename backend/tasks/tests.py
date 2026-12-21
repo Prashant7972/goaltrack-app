@@ -357,3 +357,35 @@ class TaskPermissionsAndVisibilityTests(APITestCase):
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_oversized_description_and_comment_rejected(self):
+        self.client.force_authenticate(user=self.owner)
+        bad_task = self.client.post(
+            "/api/v1/workspace/tasks/",
+            {
+                "organization": self.org.id,
+                "project": self.project.id,
+                "subgoal": self.subgoal.id,
+                "title": "Huge Desc",
+                "description": "a" * 5001,
+                "assignee": self.owner.id,
+                "duration_hours": 1,
+            },
+            format="json",
+        )
+        self.assertEqual(bad_task.status_code, status.HTTP_400_BAD_REQUEST)
+
+        t = Task.objects.create(
+            organization=self.org,
+            project=self.project,
+            subgoal=self.subgoal,
+            title="Normal",
+            assignee=self.member_a,
+            created_by=self.owner,
+        )
+        bad_comment = self.client.post(
+            "/api/v1/workspace/task-comments/",
+            {"task": t.id, "content": "b" * 4001},
+            format="json",
+        )
+        self.assertEqual(bad_comment.status_code, status.HTTP_400_BAD_REQUEST)

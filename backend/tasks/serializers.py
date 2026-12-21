@@ -27,6 +27,7 @@ class TaskSerializer(serializers.ModelSerializer):
         model = Task
         fields = "__all__"
         read_only_fields = ("id", "issue_key", "created_by", "completed_at", "created_at")
+        extra_kwargs = {"description": {"max_length": 5000}}
 
     def get_display_key(self, obj):
         return obj.issue_key or f"ISSUE-{obj.id}"
@@ -128,6 +129,7 @@ class TaskCommentSerializer(serializers.ModelSerializer):
         model = TaskComment
         fields = "__all__"
         read_only_fields = ("id", "author", "created_at")
+        extra_kwargs = {"content": {"max_length": 4000}}
 
 
 class TaskActivitySerializer(serializers.ModelSerializer):

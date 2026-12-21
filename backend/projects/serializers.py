@@ -15,6 +15,7 @@ class ProjectSerializer(serializers.ModelSerializer):
         model = Project
         fields = "__all__"
         read_only_fields = ("id", "issue_counter", "created_at")
+        extra_kwargs = {"description": {"max_length": 5000}}
 
     def validate_key(self, value):
         cleaned = value.strip().upper()
@@ -58,6 +59,7 @@ class SprintSerializer(serializers.ModelSerializer):
         model = Sprint
         fields = "__all__"
         read_only_fields = ("id", "created_at")
+        extra_kwargs = {"goal": {"max_length": 5000}}
 
     def validate(self, attrs):
         org = attrs.get("organization") or getattr(self.instance, "organization", None)

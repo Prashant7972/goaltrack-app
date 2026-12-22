@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
 import api, { runApi } from "../api";
 import { useAuth } from "../context/AuthContext";
+import { toLocalDateKey } from "../components/SectionMetrics";
 
 export default function CalendarPage() {
   const { activeOrg, user } = useAuth();
@@ -69,7 +70,7 @@ export default function CalendarPage() {
     const list = [];
     events.filter((e) => e.event_date === dateStr).forEach((e) => list.push({ label: e.title, type: "event" }));
     goals.filter((g) => g.target_date === dateStr).forEach((g) => list.push({ label: `Goal: ${g.title}`, type: "goal" }));
-    tasks.filter((t) => t.due_date === dateStr).forEach((t) => list.push({ label: `Task: ${t.title}`, type: "task" }));
+    tasks.filter((t) => toLocalDateKey(t.due_date) === dateStr).forEach((t) => list.push({ label: `Task: ${t.title}`, type: "task" }));
     return list;
   };
 

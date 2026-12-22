@@ -6,6 +6,7 @@ import { useAuth } from "../context/AuthContext";
 import TaskBoardView, { DEADLINE_BADGES } from "../components/TaskBoardView";
 import TaskCreateForm from "../components/TaskCreateForm";
 import TaskDetailModal from "../components/TaskDetailModal";
+import { toIsoDateTime } from "../components/SectionMetrics";
 
 const EMPTY_FORM = {
   title: "",
@@ -98,7 +99,7 @@ export default function Tasks() {
         subgoal: Number(form.subgoal),
         assignee: Number(form.assignee || user?.id),
         story_points: form.story_points === "" ? null : Number(form.story_points),
-        due_date: form.due_date || null,
+        due_date: toIsoDateTime(form.due_date),
       });
       setForm(EMPTY_FORM);
       setShowCreate(false);

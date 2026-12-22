@@ -141,3 +141,57 @@ class GoalAndSubGoalTests(APITestCase):
         self.assertEqual(b_data["task_count"], 0)
         self.assertEqual(b_data["completed_task_count"], 0)
         self.assertEqual(b_data["total_duration_hours"], 0.0)
+        self.assertEqual(b_data["completeness_percent"], 0.0)
+        self.assertIsNone(b_data["success_ratio"])
+
+    def test_goal_and_subgoal_completeness_and_three_tier_success_ratio(self):
+        from datetime import timedelta
+        from django.utils import timezone
+
+        now = timezone.now()
+        subgoal_2 = SubGoal.objects.create(
+            organization=self.org, goal=self.goal, title="UI", created_by=self.owner
+        )
+        # subgoal 1: 1 Good (100%) + 1 Avg (50%, <=2h late) -> completeness 100%, ratio 75.0%
+        Task.objects.create(
+            organization=self.org, project=self.project, subgoal=self.subgoal, title="G1 Good",
+            status=Task.STATUS_DONE, assignee=self.member_a, created_by=self.owner,
+            due_date=now + timedelta(hours=2),
+        )
+        Task.objects.create(
+            organization=self.org, project=self.project, subgoal=self.subgoal, title="G1 Avg",
+            status=Task.STATUS_DONE, assignee=self.member_a, created_by=self.owner,
+            due_date=now - timedelta(hours=1),
+        )
+        # subgoal 2: 1 Low (open >2h overdue, in_review=75%) -> completeness 75.0%, ratio 0.0%
+        Task.objects.create(
+            organization=self.org, project=self.project, subgoal=subgoal_2, title="G2 Low",
+            status=Task.STATUS_IN_REVIEW, assignee=self.member_a, created_by=self.owner,
+            due_date=now - timedelta(hours=4),
+        )
+
+        self.client.force_authenticate(user=self.owner)
+        goal_data = self.client.get(f"/api/v1/workspace/goals/{self.goal.id}/").data
+        self.assertEqual(goal_data["completeness_percent"], 91.7)
+        self.assertEqual(goal_data["success_ratio"], 50.0)
+        self.assertEqual(goal_data["good_count"], 1)
+        self.assertEqual(goal_data["avg_count"], 1)
+        self.assertEqual(goal_data["low_count"], 1)
+
+        sg_list = {
+            sg["id"]: sg
+            for sg in self.client.get(f"/api/v1/workspace/subgoals/?organization={self.org.id}").data
+        }
+        self.assertEqual(sg_list[self.subgoal.id]["completeness_percent"], 100.0)
+        self.assertEqual(sg_list[self.subgoal.id]["success_ratio"], 75.0)
+        self.assertEqual(sg_list[subgoal_2.id]["completeness_percent"], 75.0)
+        self.assertEqual(sg_list[subgoal_2.id]["success_ratio"], 0.0)
+
+        # Member B cannot see Member A's tasks in either Goal or SubGoal metrics
+        self.client.force_authenticate(user=self.member_b)
+        b_sg_list = {
+            sg["id"]: sg
+            for sg in self.client.get(f"/api/v1/workspace/subgoals/?organization={self.org.id}").data
+        }
+        self.assertEqual(b_sg_list[self.subgoal.id]["task_count"], 0)
+        self.assertIsNone(b_sg_list[self.subgoal.id]["success_ratio"])

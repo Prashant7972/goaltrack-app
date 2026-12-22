@@ -21,6 +21,7 @@ class TaskSerializer(serializers.ModelSerializer):
     completed_subtask_count = serializers.SerializerMethodField()
     completion_percent = serializers.SerializerMethodField()
     deadline_status = serializers.SerializerMethodField()
+    success_rating = serializers.SerializerMethodField()
     comment_count = serializers.SerializerMethodField()
 
     class Meta:
@@ -64,6 +65,9 @@ class TaskSerializer(serializers.ModelSerializer):
 
     def get_deadline_status(self, obj):
         return obj.get_deadline_status()
+
+    def get_success_rating(self, obj):
+        return obj.get_success_rating()
 
     def get_comment_count(self, obj):
         if hasattr(obj, "_comment_count"):

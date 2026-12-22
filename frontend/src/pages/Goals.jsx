@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ChevronDown, ChevronUp, Edit3, Plus, Trash2, Users } from "lucide-react";
 import api, { runApi } from "../api";
 import { useAuth } from "../context/AuthContext";
+import SectionMetrics from "../components/SectionMetrics";
 
 export default function Goals() {
   const { activeOrg, user } = useAuth();
@@ -214,6 +215,7 @@ export default function Goals() {
                   <span>Planned Duration: <strong>{(g.total_duration_hours ?? 0).toFixed(1)}h</strong></span>
                   <span>Target: <strong>{g.target_date || "—"}</strong></span>
                 </div>
+                <SectionMetrics item={g} />
               </div>
 
               <div style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
@@ -238,7 +240,9 @@ export default function Goals() {
                     {goalSubgoals.map((sg) => (
                       <div key={sg.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "0.45rem 0.65rem", background: "#f8fafc", borderRadius: "6px", border: "1px solid #e2e8f0" }}>
                         <div>
-                          <strong>{sg.title}</strong> <span className="badge">{sg.task_count} tasks</span>
+                          <strong>{sg.title}</strong>{" "}
+                          <span className="badge">{sg.completed_task_count ?? 0}/{sg.task_count} tasks</span>
+                          <SectionMetrics item={sg} compact />
                         </div>
                         {canEditSubgoals && (
                           <button className="btn btn-danger" style={{ padding: "0.25rem 0.45rem" }} onClick={() => handleDeleteSubgoal(sg.id)}>

@@ -108,8 +108,8 @@ export default function TaskSidebarFields({
         />
       </div>
       <div className="form-group">
-        <label>Due Date</label>
-        <input type="date" className="form-control" value={form.due_date} onChange={(e) => setForm({ ...form, due_date: e.target.value })} disabled={isViewer} />
+        <label>Scheduled Due Date & Time</label>
+        <input type="datetime-local" className="form-control" value={form.due_date} onChange={(e) => setForm({ ...form, due_date: e.target.value })} disabled={isViewer} />
       </div>
       <div style={{ fontSize: "0.78rem", color: "#64748b", borderTop: "1px solid #e2e8f0", paddingTop: "0.65rem", display: "flex", flexDirection: "column", gap: "0.25rem" }}>
         <div>Owner: <strong>{task.created_by_name}</strong></div>
@@ -131,7 +131,7 @@ export default function TaskSidebarFields({
           )}
         </div>
         {task.completed_at && (
-          <div>Completed: <strong>{new Date(task.completed_at).toLocaleDateString()}</strong></div>
+          <div>Completed: <strong>{new Date(task.completed_at).toLocaleString()}</strong></div>
         )}
       </div>
     </div>

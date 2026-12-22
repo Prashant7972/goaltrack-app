@@ -93,6 +93,55 @@ class ProjectAndSprintTests(APITestCase):
             status.HTTP_403_FORBIDDEN,
         )
 
+    def test_project_completeness_success_ratio_and_visibility_isolation(self):
+        from datetime import timedelta
+        from django.utils import timezone
+
+        now = timezone.now()
+        member_a = User.objects.create_user(
+            email="pa@example.com", password="Password123!", full_name="Member A", is_verified=True
+        )
+        member_b = User.objects.create_user(
+            email="pb@example.com", password="Password123!", full_name="Member B", is_verified=True
+        )
+        Membership.objects.create(user=member_a, organization=self.org, role=Membership.ROLE_MEMBER)
+        Membership.objects.create(user=member_b, organization=self.org, role=Membership.ROLE_MEMBER)
+        goal = Goal.objects.create(organization=self.org, project=self.project, title="G1", owner=self.owner)
+        GoalMember.objects.create(goal=goal, user=self.owner)
+        GoalMember.objects.create(goal=goal, user=member_a)
+        subgoal = SubGoal.objects.create(organization=self.org, goal=goal, title="SG1", created_by=self.owner)
+
+        # 1 Good (done on time), 1 Avg (done 1h late), 1 Low (open 3h overdue, 50% progress)
+        Task.objects.create(
+            organization=self.org, project=self.project, subgoal=subgoal, title="Good",
+            status=Task.STATUS_DONE, assignee=member_a, created_by=self.owner, due_date=now + timedelta(hours=3),
+        )
+        Task.objects.create(
+            organization=self.org, project=self.project, subgoal=subgoal, title="Avg",
+            status=Task.STATUS_DONE, assignee=member_a, created_by=self.owner, due_date=now - timedelta(hours=1),
+        )
+        Task.objects.create(
+            organization=self.org, project=self.project, subgoal=subgoal, title="Low",
+            status=Task.STATUS_IN_PROGRESS, assignee=member_a, created_by=self.owner, due_date=now - timedelta(hours=3),
+        )
+
+        # Goal owner sees full roll-up: completeness (100+100+50)/3=83.3, ratio (100+50+0)/3=50.0
+        owner_data = self.client.get(f"/api/v1/workspace/projects/{self.project.id}/").data
+        self.assertEqual(owner_data["task_count"], 3)
+        self.assertEqual(owner_data["completed_task_count"], 2)
+        self.assertEqual(owner_data["completeness_percent"], 83.3)
+        self.assertEqual(owner_data["success_ratio"], 50.0)
+        self.assertEqual(owner_data["good_count"], 1)
+        self.assertEqual(owner_data["avg_count"], 1)
+        self.assertEqual(owner_data["low_count"], 1)
+
+        # Member B has no visible tasks in this project
+        self.client.force_authenticate(user=member_b)
+        b_data = self.client.get(f"/api/v1/workspace/projects/{self.project.id}/").data
+        self.assertEqual(b_data["task_count"], 0)
+        self.assertEqual(b_data["completeness_percent"], 0.0)
+        self.assertIsNone(b_data["success_ratio"])
+
 
 class SprintBroadcastTests(TransactionTestCase):
     async def test_sprint_complete_rolls_unfinished_tasks_and_broadcasts_board_update(self):

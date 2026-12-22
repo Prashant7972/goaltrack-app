@@ -207,8 +207,8 @@ class TaskPermissionsAndVisibilityTests(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_completed_at_completion_percent_and_deadline_status(self):
-        today = timezone.localdate()
-        # Task completed on time
+        now = timezone.now()
+        # Task completed on time -> good rating
         on_time = Task.objects.create(
             organization=self.org,
             project=self.project,
@@ -217,17 +217,19 @@ class TaskPermissionsAndVisibilityTests(APITestCase):
             assignee=self.member_a,
             created_by=self.owner,
             status=Task.STATUS_TODO,
-            due_date=today + timedelta(days=2),
+            due_date=now + timedelta(hours=4),
         )
         self.assertIsNone(on_time.completed_at)
         self.assertEqual(on_time.get_completion_percent(), 0)
-        self.assertEqual(on_time.get_deadline_status(), "in_progress")
+        self.assertEqual(on_time.get_deadline_status(now=now), "in_progress")
+        self.assertIsNone(on_time.get_success_rating(now=now))
 
         on_time.status = Task.STATUS_DONE
         on_time.save()
         self.assertIsNotNone(on_time.completed_at)
         self.assertEqual(on_time.get_completion_percent(), 100)
-        self.assertEqual(on_time.get_deadline_status(), "completed_on_time")
+        self.assertEqual(on_time.get_deadline_status(now=now), "completed_on_time")
+        self.assertEqual(on_time.get_success_rating(now=now), Task.RATING_GOOD)
 
         # Reopening clears completed_at
         on_time.status = Task.STATUS_IN_PROGRESS
@@ -235,7 +237,23 @@ class TaskPermissionsAndVisibilityTests(APITestCase):
         self.assertIsNone(on_time.completed_at)
         self.assertEqual(on_time.get_completion_percent(), 50)
 
-        # Late completion vs overdue incomplete
+        # Completed exactly 2 hours late -> average rating (inclusive 2h grace)
+        exact_two_h = Task.objects.create(
+            organization=self.org,
+            project=self.project,
+            subgoal=self.subgoal,
+            title="Exact 2h Task",
+            assignee=self.member_a,
+            created_by=self.owner,
+            status=Task.STATUS_DONE,
+            due_date=now - timedelta(hours=2),
+        )
+        exact_two_h.completed_at = now
+        exact_two_h.save(update_fields=["completed_at"])
+        self.assertEqual(exact_two_h.get_deadline_status(now=now), "completed_avg")
+        self.assertEqual(exact_two_h.get_success_rating(now=now), Task.RATING_AVERAGE)
+
+        # Completed > 2 hours late -> low rating
         late = Task.objects.create(
             organization=self.org,
             project=self.project,
@@ -244,10 +262,28 @@ class TaskPermissionsAndVisibilityTests(APITestCase):
             assignee=self.member_a,
             created_by=self.owner,
             status=Task.STATUS_DONE,
-            due_date=today - timedelta(days=2),
+            due_date=now - timedelta(hours=2, minutes=1),
         )
-        self.assertEqual(late.get_deadline_status(), "completed_late")
+        late.completed_at = now
+        late.save(update_fields=["completed_at"])
+        self.assertEqual(late.get_deadline_status(now=now), "completed_late")
+        self.assertEqual(late.get_success_rating(now=now), Task.RATING_LOW)
 
+        # Open task overdue within 2h -> average rating
+        grace_open = Task.objects.create(
+            organization=self.org,
+            project=self.project,
+            subgoal=self.subgoal,
+            title="Grace Overdue Task",
+            assignee=self.member_a,
+            created_by=self.owner,
+            status=Task.STATUS_IN_PROGRESS,
+            due_date=now - timedelta(hours=1),
+        )
+        self.assertEqual(grace_open.get_deadline_status(now=now), "overdue_grace")
+        self.assertEqual(grace_open.get_success_rating(now=now), Task.RATING_AVERAGE)
+
+        # Open task overdue > 2h -> low rating
         overdue = Task.objects.create(
             organization=self.org,
             project=self.project,
@@ -256,9 +292,10 @@ class TaskPermissionsAndVisibilityTests(APITestCase):
             assignee=self.member_a,
             created_by=self.owner,
             status=Task.STATUS_IN_PROGRESS,
-            due_date=today - timedelta(days=1),
+            due_date=now - timedelta(hours=3),
         )
-        self.assertEqual(overdue.get_deadline_status(), "overdue")
+        self.assertEqual(overdue.get_deadline_status(now=now), "overdue")
+        self.assertEqual(overdue.get_success_rating(now=now), Task.RATING_LOW)
 
         # Subtask completeness overrides status fallback
         Task.objects.create(
@@ -283,11 +320,12 @@ class TaskPermissionsAndVisibilityTests(APITestCase):
         )
         self.assertEqual(overdue.get_completion_percent(), 50)
 
-        # Serializer exposes completion_percent & deadline_status cleanly
+        # Serializer exposes completion_percent, deadline_status, and success_rating cleanly
         self.client.force_authenticate(user=self.member_a)
         detail = self.client.get(f"/api/v1/workspace/tasks/{overdue.id}/").data
         self.assertEqual(detail["completion_percent"], 50)
         self.assertEqual(detail["deadline_status"], "overdue")
+        self.assertEqual(detail["success_rating"], Task.RATING_LOW)
 
     def test_task_list_avoids_n_plus_1_and_cartesian_inflation(self):
         # Create 6 parent tasks each with 2 subtasks, 2 comments, and 2 time logs
@@ -389,3 +427,28 @@ class TaskPermissionsAndVisibilityTests(APITestCase):
             format="json",
         )
         self.assertEqual(bad_comment.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_negative_and_zero_duration_hours_rejected(self):
+        # 1. Arrange: authenticate as the goal owner
+        self.client.force_authenticate(user=self.owner)
+
+        for bad_duration in (0, -5):
+            # 2. Act: send invalid duration_hours to the tasks endpoint
+            resp = self.client.post(
+                "/api/v1/workspace/tasks/",
+                {
+                    "organization": self.org.id,
+                    "project": self.project.id,
+                    "subgoal": self.subgoal.id,
+                    "title": "Invalid Duration Task",
+                    "assignee": self.member_a.id,
+                    "duration_hours": bad_duration,
+                },
+                format="json",
+            )
+
+            # 3. Assert: rejected with 400 on the right field, nothing saved
+            self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn("duration_hours", resp.data)
+
+        self.assertEqual(Task.objects.count(), 0)

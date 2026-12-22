@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { FolderKanban, Layers, Plus, Trash2 } from "lucide-react";
 import api, { runApi } from "../api";
 import { useAuth } from "../context/AuthContext";
+import SectionMetrics from "../components/SectionMetrics";
 
 export default function Projects() {
   const { activeOrg, user } = useAuth();
@@ -140,14 +141,17 @@ export default function Projects() {
               <p style={{ fontSize: "0.85rem", color: "#64748b", marginBottom: "0.75rem" }}>
                 {p.description || "Software project board & sprint backlog."}
               </p>
-              <div style={{ display: "flex", gap: "0.65rem", flexWrap: "wrap", fontSize: "0.8rem", color: "#475569", marginBottom: "1rem" }}>
+              <div style={{ display: "flex", gap: "0.65rem", flexWrap: "wrap", fontSize: "0.8rem", color: "#475569", marginBottom: "0.45rem" }}>
                 <span>Lead: <strong>{p.lead_name || "Unassigned"}</strong></span>
-                <span>Issues: <strong>{p.task_count}</strong></span>
+                <span>Visible Issues: <strong>{p.completed_task_count ?? 0}/{p.task_count}</strong></span>
                 {p.active_sprint_name && (
                   <span className="badge" style={{ background: "#dcfce7", color: "#166534" }}>
                     Active: {p.active_sprint_name}
                   </span>
                 )}
+              </div>
+              <div style={{ marginBottom: "1rem" }}>
+                <SectionMetrics item={p} />
               </div>
             </div>
 

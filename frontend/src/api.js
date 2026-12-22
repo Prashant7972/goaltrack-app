@@ -69,7 +69,14 @@ async function request(method, path, body, retried = false) {
   try {
     data = text ? JSON.parse(text) : null;
   } catch {
-    data = { detail: text };
+    const isHtml =
+      (res.headers.get("content-type") || "").includes("text/html") ||
+      /^\s*<!doctype|^\s*<html/i.test(text);
+    data = {
+      detail: isHtml
+        ? `Request failed (HTTP ${res.status}).`
+        : text.slice(0, 200) || `Request failed (HTTP ${res.status}).`,
+    };
   }
 
   if (!res.ok) {

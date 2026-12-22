@@ -1,13 +1,14 @@
 import re
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from rest_framework import serializers
 from organizations.models import Membership
+from tasks.metrics import section_metrics_fields
+from tasks.models import Task
 from .models import Project, Sprint
 
 
 class ProjectSerializer(serializers.ModelSerializer):
     lead_name = serializers.CharField(source="lead.full_name", read_only=True)
-    task_count = serializers.SerializerMethodField()
     goal_count = serializers.SerializerMethodField()
     active_sprint_name = serializers.SerializerMethodField()
 
@@ -37,8 +38,19 @@ class ProjectSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({"lead": "Project lead must be a member of this organization."})
         return attrs
 
-    def get_task_count(self, obj):
-        return obj.tasks.count()
+    def _get_visible_tasks(self, obj):
+        if hasattr(obj, "_visible_tasks_list"):
+            return obj._visible_tasks_list
+        qs = obj.tasks.all()
+        request = self.context.get("request")
+        if request and request.user.is_authenticated:
+            qs = qs.filter(Q(assignee=request.user) | Q(subgoal__goal__owner=request.user))
+        return list(qs)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data.update(section_metrics_fields(self._get_visible_tasks(instance)))
+        return data
 
     def get_goal_count(self, obj):
         return obj.goals.count()

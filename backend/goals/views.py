@@ -1,11 +1,13 @@
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
+from django.db.models import Prefetch, Q
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from organizations.mixins import OrgScopedViewSet, parse_positive_int
 from organizations.models import Membership
+from tasks.models import Task
 from .models import Goal, GoalMember, SubGoal
 from .serializers import GoalMemberSerializer, GoalSerializer, SubGoalSerializer
 
@@ -13,11 +15,19 @@ User = get_user_model()
 
 
 class GoalViewSet(OrgScopedViewSet):
-    queryset = Goal.objects.select_related("project", "owner").prefetch_related("memberships__user", "subgoals").all()
+    queryset = Goal.objects.select_related("project", "owner").all()
     serializer_class = GoalSerializer
 
     def get_queryset(self):
-        qs = super().get_queryset()
+        user = self.request.user
+        visible_tasks = Task.objects.filter(Q(assignee=user) | Q(subgoal__goal__owner=user))
+        subgoal_prefetch = Prefetch(
+            "subgoals",
+            queryset=SubGoal.objects.prefetch_related(
+                Prefetch("tasks", queryset=visible_tasks, to_attr="_visible_tasks_list")
+            ),
+        )
+        qs = super().get_queryset().prefetch_related("memberships__user", subgoal_prefetch)
         project_id = self.request.query_params.get("project")
         if project_id:
             qs = qs.filter(project_id=parse_positive_int(project_id, "project"))
@@ -85,7 +95,11 @@ class SubGoalViewSet(OrgScopedViewSet):
     creator_field = "created_by"
 
     def get_queryset(self):
-        qs = super().get_queryset()
+        user = self.request.user
+        visible_tasks = Task.objects.filter(Q(assignee=user) | Q(subgoal__goal__owner=user))
+        qs = super().get_queryset().prefetch_related(
+            Prefetch("tasks", queryset=visible_tasks, to_attr="_visible_tasks_list")
+        )
         goal_id = self.request.query_params.get("goal")
         if goal_id:
             qs = qs.filter(goal_id=parse_positive_int(goal_id, "goal"))

@@ -1,6 +1,7 @@
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.db import IntegrityError, transaction
+from django.db.models import Prefetch, Q
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -15,6 +16,13 @@ from .serializers import ProjectSerializer, SprintSerializer
 class ProjectViewSet(OrgScopedViewSet):
     queryset = Project.objects.all()
     serializer_class = ProjectSerializer
+
+    def get_queryset(self):
+        user = self.request.user
+        visible_tasks = Task.objects.filter(Q(assignee=user) | Q(subgoal__goal__owner=user))
+        return super().get_queryset().prefetch_related(
+            Prefetch("tasks", queryset=visible_tasks, to_attr="_visible_tasks_list")
+        )
 
     def _require_project_manager(self, project):
         membership = self._verify_org_membership(project.organization, require_write=True)

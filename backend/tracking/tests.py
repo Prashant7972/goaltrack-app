@@ -129,9 +129,12 @@ class TrackingAndAnalyticsTests(APITestCase):
         self.assertEqual(o_data["sprint_velocity"][0]["total_tasks"], 1)
 
     def test_completion_summary_and_per_assignee_success_ratio(self):
-        today = date.today()
+        from django.utils import timezone
+
+        now = timezone.now()
         # task_a is done with no due_date -> completed_no_deadline (100%)
-        # Add 1 on-time, 1 late, and 1 overdue (50% in_progress) for member_a
+        # Add 1 Good (on-time, 100), 1 Avg (completed 1h late, 50), 1 Low (completed 3h late, 0),
+        # 1 Avg (open 30m overdue, 50), 1 Low (open 4h overdue, 0)
         Task.objects.create(
             organization=self.org,
             project=self.project,
@@ -140,7 +143,17 @@ class TrackingAndAnalyticsTests(APITestCase):
             status=Task.STATUS_DONE,
             assignee=self.member_a,
             created_by=self.owner,
-            due_date=today + timedelta(days=1),
+            due_date=now + timedelta(hours=5),
+        )
+        Task.objects.create(
+            organization=self.org,
+            project=self.project,
+            subgoal=self.subgoal_1,
+            title="Within 2h Late",
+            status=Task.STATUS_DONE,
+            assignee=self.member_a,
+            created_by=self.owner,
+            due_date=now - timedelta(hours=1),
         )
         Task.objects.create(
             organization=self.org,
@@ -150,7 +163,17 @@ class TrackingAndAnalyticsTests(APITestCase):
             status=Task.STATUS_DONE,
             assignee=self.member_a,
             created_by=self.owner,
-            due_date=today - timedelta(days=3),
+            due_date=now - timedelta(hours=4),
+        )
+        Task.objects.create(
+            organization=self.org,
+            project=self.project,
+            subgoal=self.subgoal_1,
+            title="Grace Overdue",
+            status=Task.STATUS_IN_PROGRESS,
+            assignee=self.member_a,
+            created_by=self.owner,
+            due_date=now - timedelta(minutes=30),
         )
         Task.objects.create(
             organization=self.org,
@@ -160,40 +183,60 @@ class TrackingAndAnalyticsTests(APITestCase):
             status=Task.STATUS_IN_PROGRESS,
             assignee=self.member_a,
             created_by=self.owner,
-            due_date=today - timedelta(days=1),
+            due_date=now - timedelta(hours=4),
         )
 
-        # Member B still sees 0 across completion summary & workload
+        # Member B still sees 0 across completion summary, project breakdown & workload
         self.client.force_authenticate(user=self.member_b)
         b_res = self.client.get(f"/api/v1/workspace/analytics/?organization={self.org.id}").data
         self.assertEqual(b_res["completion_summary"]["total_tasks"], 0)
-        self.assertIsNone(b_res["completion_summary"]["on_time_success_ratio"])
+        self.assertIsNone(b_res["completion_summary"]["success_ratio"])
+        self.assertEqual(b_res["project_breakdown"][0]["total_tasks"], 0)
+        self.assertIsNone(b_res["project_breakdown"][0]["success_ratio"])
 
-        # Owner sees Member A: 4 total, 3 done (75.0%), 3 with deadlines, 1 on-time (33.3%), avg (100+100+100+50)/4 = 87.5%
+        # Owner sees Member A: 6 total, 4 done (66.7%), 5 rated (1 Good=100, 2 Avg=100, 2 Low=0 -> 200/5 = 40.0%)
+        # Avg completeness = (100+100+100+100+50+50)/6 = 83.3%
         self.client.force_authenticate(user=self.owner)
         o_res = self.client.get(f"/api/v1/workspace/analytics/?organization={self.org.id}").data
         cs = o_res["completion_summary"]
-        self.assertEqual(cs["total_tasks"], 4)
-        self.assertEqual(cs["done_tasks"], 3)
+        self.assertEqual(cs["total_tasks"], 6)
+        self.assertEqual(cs["done_tasks"], 4)
         self.assertEqual(cs["completed_on_time"], 1)
+        self.assertEqual(cs["completed_avg"], 1)
         self.assertEqual(cs["completed_late"], 1)
         self.assertEqual(cs["completed_no_deadline"], 1)
+        self.assertEqual(cs["overdue_grace"], 1)
         self.assertEqual(cs["overdue_incomplete"], 1)
-        self.assertEqual(cs["tasks_with_deadline"], 3)
-        self.assertEqual(cs["completion_rate"], 75.0)
-        self.assertEqual(cs["on_time_success_ratio"], 33.3)
-        self.assertEqual(cs["avg_completeness"], 87.5)
+        self.assertEqual(cs["good_count"], 1)
+        self.assertEqual(cs["avg_count"], 2)
+        self.assertEqual(cs["low_count"], 2)
+        self.assertEqual(cs["tasks_with_deadline"], 5)
+        self.assertEqual(cs["completion_rate"], 66.7)
+        self.assertEqual(cs["success_ratio"], 40.0)
+        self.assertEqual(cs["on_time_success_ratio"], 40.0)
+        self.assertEqual(cs["avg_completeness"], 83.3)
 
         row_a = o_res["assignee_workload"][0]
         self.assertEqual(row_a["name"], "Member A")
-        self.assertEqual(row_a["completed_on_time"], 1)
-        self.assertEqual(row_a["completed_late"], 1)
-        self.assertEqual(row_a["overdue_tasks"], 1)
-        self.assertEqual(row_a["on_time_success_ratio"], 33.3)
-        self.assertEqual(row_a["avg_completeness"], 87.5)
+        self.assertEqual(row_a["good_count"], 1)
+        self.assertEqual(row_a["avg_count"], 2)
+        self.assertEqual(row_a["low_count"], 2)
+        self.assertEqual(row_a["success_ratio"], 40.0)
+        self.assertEqual(row_a["avg_completeness"], 83.3)
+
+        proj_row = o_res["project_breakdown"][0]
+        self.assertEqual(proj_row["project_id"], self.project.id)
+        self.assertEqual(proj_row["total_tasks"], 6)
+        self.assertEqual(proj_row["completeness_percent"], 83.3)
+        self.assertEqual(proj_row["success_ratio"], 40.0)
+        self.assertEqual(proj_row["good_count"], 1)
+        self.assertEqual(proj_row["avg_count"], 2)
+        self.assertEqual(proj_row["low_count"], 2)
 
     def test_future_open_deadlines_excluded_from_success_ratio_and_duplicate_names_stay_separate(self):
-        today = date.today()
+        from django.utils import timezone
+
+        now = timezone.now()
         # Two distinct users sharing the exact same full_name
         rahul_1 = User.objects.create_user(
             email="rahul1@example.com", password="Password123!", full_name="Rahul Sharma", is_verified=True
@@ -214,7 +257,7 @@ class TrackingAndAnalyticsTests(APITestCase):
             status=Task.STATUS_DONE,
             assignee=rahul_1,
             created_by=self.owner,
-            due_date=today + timedelta(days=2),
+            due_date=now + timedelta(days=2),
         )
         for idx in range(2):
             Task.objects.create(
@@ -225,7 +268,7 @@ class TrackingAndAnalyticsTests(APITestCase):
                 status=Task.STATUS_TODO,
                 assignee=rahul_1,
                 created_by=self.owner,
-                due_date=today + timedelta(days=30),
+                due_date=now + timedelta(days=30),
             )
 
         # rahul_2: 1 future open task -> success ratio must be None (no due/completed deadlines yet)
@@ -237,21 +280,19 @@ class TrackingAndAnalyticsTests(APITestCase):
             status=Task.STATUS_TODO,
             assignee=rahul_2,
             created_by=self.owner,
-            due_date=today + timedelta(days=30),
+            due_date=now + timedelta(days=30),
         )
 
         self.client.force_authenticate(user=self.owner)
         res = self.client.get(f"/api/v1/workspace/analytics/?organization={self.org.id}").data
-        # Overall evaluated deadlined tasks: only rahul_1's 1 on-time task (future tasks excluded!)
         cs = res["completion_summary"]
         self.assertEqual(cs["evaluated_deadlined_tasks"], 1)
         self.assertEqual(cs["tasks_with_deadline"], 4)
-        self.assertEqual(cs["on_time_success_ratio"], 100.0)
+        self.assertEqual(cs["success_ratio"], 100.0)
 
-        # Both Rahul Sharma rows remain separate, keyed by assignee_id
         rahul_rows = {r["assignee_id"]: r for r in res["assignee_workload"] if r["name"] == "Rahul Sharma"}
         self.assertEqual(len(rahul_rows), 2)
         self.assertEqual(rahul_rows[rahul_1.id]["total_tasks"], 3)
-        self.assertEqual(rahul_rows[rahul_1.id]["on_time_success_ratio"], 100.0)
+        self.assertEqual(rahul_rows[rahul_1.id]["success_ratio"], 100.0)
         self.assertEqual(rahul_rows[rahul_2.id]["total_tasks"], 1)
-        self.assertIsNone(rahul_rows[rahul_2.id]["on_time_success_ratio"])
+        self.assertIsNone(rahul_rows[rahul_2.id]["success_ratio"])

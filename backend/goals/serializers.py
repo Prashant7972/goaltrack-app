@@ -1,5 +1,6 @@
-from django.db.models import Q, Sum
+from django.db.models import Q
 from rest_framework import serializers
+from tasks.metrics import section_metrics_fields
 from .models import Goal, GoalMember, SubGoal
 
 
@@ -16,7 +17,6 @@ class GoalMemberSerializer(serializers.ModelSerializer):
 class SubGoalSerializer(serializers.ModelSerializer):
     created_by_name = serializers.CharField(source="created_by.full_name", read_only=True)
     goal_title = serializers.CharField(source="goal.title", read_only=True)
-    task_count = serializers.SerializerMethodField()
 
     class Meta:
         model = SubGoal
@@ -31,13 +31,19 @@ class SubGoalSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({"goal": "Goal must belong to the same organization."})
         return attrs
 
-    def get_task_count(self, obj):
+    def _get_visible_tasks(self, obj):
+        if hasattr(obj, "_visible_tasks_list"):
+            return obj._visible_tasks_list
+        qs = obj.tasks.all()
         request = self.context.get("request")
         if request and request.user.is_authenticated:
-            return obj.tasks.filter(
-                Q(assignee=request.user) | Q(subgoal__goal__owner=request.user)
-            ).count()
-        return obj.tasks.count()
+            qs = qs.filter(Q(assignee=request.user) | Q(subgoal__goal__owner=request.user))
+        return list(qs)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data.update(section_metrics_fields(self._get_visible_tasks(instance)))
+        return data
 
 
 class GoalSerializer(serializers.ModelSerializer):
@@ -47,9 +53,6 @@ class GoalSerializer(serializers.ModelSerializer):
     members = GoalMemberSerializer(source="memberships", many=True, read_only=True)
     member_count = serializers.SerializerMethodField()
     subgoal_count = serializers.SerializerMethodField()
-    task_count = serializers.SerializerMethodField()
-    completed_task_count = serializers.SerializerMethodField()
-    total_duration_hours = serializers.SerializerMethodField()
 
     class Meta:
         model = Goal
@@ -69,28 +72,29 @@ class GoalSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({"project": "Project must belong to the same organization."})
         return attrs
 
-    def _visible_tasks(self, obj):
+    def _get_visible_tasks(self, obj):
+        subgoals = obj.subgoals.all()
+        if subgoals and all(hasattr(sg, "_visible_tasks_list") for sg in subgoals):
+            return [t for sg in subgoals for t in sg._visible_tasks_list]
+        if not subgoals and getattr(obj, "_prefetched_objects_cache", None) and "subgoals" in obj._prefetched_objects_cache:
+            return []
         from tasks.models import Task
 
         qs = Task.objects.filter(subgoal__goal=obj)
         request = self.context.get("request")
         if request and request.user.is_authenticated:
             qs = qs.filter(Q(assignee=request.user) | Q(subgoal__goal__owner=request.user))
-        return qs
+        return list(qs)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        visible_tasks = self._get_visible_tasks(instance)
+        data.update(section_metrics_fields(visible_tasks))
+        data["total_duration_hours"] = float(sum(t.duration_hours or 0 for t in visible_tasks))
+        return data
 
     def get_member_count(self, obj):
         return len(obj.memberships.all())  # nosemgrep: python.sqlalchemy.performance.performance-improvements.len-all-count
 
     def get_subgoal_count(self, obj):
         return len(obj.subgoals.all())  # nosemgrep: python.sqlalchemy.performance.performance-improvements.len-all-count
-
-    def get_task_count(self, obj):
-        return self._visible_tasks(obj).count()
-
-    def get_completed_task_count(self, obj):
-        from tasks.models import Task
-
-        return self._visible_tasks(obj).filter(status=Task.STATUS_DONE).count()
-
-    def get_total_duration_hours(self, obj):
-        return float(self._visible_tasks(obj).aggregate(total=Sum("duration_hours"))["total"] or 0)

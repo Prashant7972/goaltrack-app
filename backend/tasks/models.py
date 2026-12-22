@@ -1,3 +1,4 @@
+from datetime import timedelta
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
@@ -23,6 +24,15 @@ class Task(models.Model):
         STATUS_IN_REVIEW: 75,
         STATUS_DONE: 100,
     }
+    RATING_GOOD = "good"
+    RATING_AVERAGE = "average"
+    RATING_LOW = "low"
+    RATING_WEIGHTS = {
+        RATING_GOOD: 100,
+        RATING_AVERAGE: 50,
+        RATING_LOW: 0,
+    }
+    GRACE_PERIOD = timedelta(hours=2)
     PRIORITY_CHOICES = [
         ("low", "Low"),
         ("medium", "Medium"),
@@ -55,7 +65,7 @@ class Task(models.Model):
     duration_hours = models.DecimalField(max_digits=5, decimal_places=2, default=1.0)
     story_points = models.PositiveIntegerField(null=True, blank=True)
     labels = models.CharField(max_length=255, blank=True)
-    due_date = models.DateField(null=True, blank=True)
+    due_date = models.DateTimeField(null=True, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -83,18 +93,34 @@ class Task(models.Model):
             return round((subtask_done / subtask_total) * 100)
         return self.STATUS_PROGRESS.get(self.status, 0)
 
-    def get_deadline_status(self, today=None):
-        today = today or timezone.now().date()
+    def get_deadline_status(self, now=None):
+        now = now or timezone.now()
         if self.status == self.STATUS_DONE:
-            if not self.due_date:
+            if not self.due_date or self.completed_at is None:
                 return "completed"
-            if self.completed_at is None:
-                return "completed"
-            completed_date = timezone.localtime(self.completed_at).date()
-            return "completed_on_time" if completed_date <= self.due_date else "completed_late"
-        if self.due_date and self.due_date < today:
-            return "overdue"
+            delay = self.completed_at - self.due_date
+            if delay <= timedelta(0):
+                return "completed_on_time"
+            if delay <= self.GRACE_PERIOD:
+                return "completed_avg"
+            return "completed_late"
+        if self.due_date:
+            delay = now - self.due_date
+            if delay > self.GRACE_PERIOD:
+                return "overdue"
+            if delay > timedelta(0):
+                return "overdue_grace"
         return "in_progress"
+
+    def get_success_rating(self, now=None):
+        ds = self.get_deadline_status(now=now)
+        if ds == "completed_on_time":
+            return self.RATING_GOOD
+        if ds in ("completed_avg", "overdue_grace"):
+            return self.RATING_AVERAGE
+        if ds in ("completed_late", "overdue"):
+            return self.RATING_LOW
+        return None
 
     def __str__(self):
         return f"{self.issue_key or self.id}: {self.title}"

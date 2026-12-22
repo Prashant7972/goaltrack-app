@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Trash2, X } from "lucide-react";
 import api, { runApi } from "../api";
+import { toIsoDateTime, toLocalDateTimeInput } from "./SectionMetrics";
 import TaskActivityPanels from "./TaskActivityPanels";
 import TaskSidebarFields from "./TaskSidebarFields";
 
@@ -32,7 +33,7 @@ export default function TaskDetailModal({
     duration_hours: task.duration_hours || "1.0",
     story_points: task.story_points ?? "",
     labels: task.labels || "",
-    due_date: task.due_date || "",
+    due_date: toLocalDateTimeInput(task.due_date),
   });
   const [comments, setComments] = useState([]);
   const [activities, setActivities] = useState([]);
@@ -68,7 +69,7 @@ export default function TaskDetailModal({
         subgoal: Number(form.subgoal),
         assignee: Number(form.assignee),
         story_points: form.story_points === "" ? null : Number(form.story_points),
-        due_date: form.due_date || null,
+        due_date: toIsoDateTime(form.due_date),
       });
       await onUpdated();
       await loadDetails();

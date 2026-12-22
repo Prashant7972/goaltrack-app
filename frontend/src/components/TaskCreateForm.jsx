@@ -140,8 +140,8 @@ export default function TaskCreateForm({
           <input type="number" min="0" className="form-control" value={form.story_points} onChange={(e) => setForm({ ...form, story_points: e.target.value })} />
         </div>
         <div className="form-group">
-          <label>Due Date</label>
-          <input type="date" className="form-control" value={form.due_date} onChange={(e) => setForm({ ...form, due_date: e.target.value })} />
+          <label>Scheduled Due Date & Time</label>
+          <input type="datetime-local" className="form-control" value={form.due_date} onChange={(e) => setForm({ ...form, due_date: e.target.value })} />
         </div>
         <div className="form-group">
           <label>Labels (comma-separated)</label>

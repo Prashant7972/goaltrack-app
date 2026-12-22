@@ -10,7 +10,8 @@ from rest_framework.views import APIView
 from goals.models import Goal
 from organizations.mixins import OrgScopedViewSet, parse_positive_int
 from organizations.models import Membership
-from projects.models import Sprint
+from projects.models import Project, Sprint
+from tasks.metrics import build_subtask_counts, compute_completion_metrics
 from tasks.models import Task
 from .models import CalendarEvent, TimeLog
 from .serializers import CalendarEventSerializer, TimeLogSerializer
@@ -61,58 +62,6 @@ class TimeLogViewSet(OrgScopedViewSet):
         super().perform_destroy(instance)
 
 
-def _compute_completion_metrics(task_list, subtask_counts, today):
-    total = len(task_list)
-    done_total = 0
-    completed_on_time = 0
-    completed_late = 0
-    completed_no_deadline = 0
-    overdue_incomplete = 0
-    pending_active = 0
-    tasks_with_deadline = 0
-    completeness_sum = 0
-
-    for t in task_list:
-        sub_total, sub_done = subtask_counts.get(t.id, (0, 0))
-        completeness_sum += t.get_completion_percent(subtask_total=sub_total, subtask_done=sub_done)
-        ds = t.get_deadline_status(today=today)
-        if t.due_date:
-            tasks_with_deadline += 1
-        if t.status == Task.STATUS_DONE:
-            done_total += 1
-        if ds == "completed_on_time":
-            completed_on_time += 1
-        elif ds == "completed_late":
-            completed_late += 1
-        elif ds == "completed":
-            completed_no_deadline += 1
-        elif ds == "overdue":
-            overdue_incomplete += 1
-        else:
-            pending_active += 1
-
-    due_or_completed_with_deadline = completed_on_time + completed_late + overdue_incomplete
-    return {
-        "total_tasks": total,
-        "done_tasks": done_total,
-        "open_tasks": total - done_total,
-        "completed_on_time": completed_on_time,
-        "completed_late": completed_late,
-        "completed_no_deadline": completed_no_deadline,
-        "overdue_incomplete": overdue_incomplete,
-        "pending_active": pending_active,
-        "tasks_with_deadline": tasks_with_deadline,
-        "evaluated_deadlined_tasks": due_or_completed_with_deadline,
-        "completion_rate": round((done_total / total) * 100, 1) if total else 0.0,
-        "on_time_success_ratio": (
-            round((completed_on_time / due_or_completed_with_deadline) * 100, 1)
-            if due_or_completed_with_deadline
-            else None
-        ),
-        "avg_completeness": round(completeness_sum / total, 1) if total else 0.0,
-    }
-
-
 class WorkspaceAnalyticsView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -131,7 +80,8 @@ class WorkspaceAnalyticsView(APIView):
             | Q(task__isnull=True, goal__owner=request.user)
         )
 
-        today = timezone.now().date()
+        now = timezone.now()
+        today = now.date()
         days = [today - timedelta(days=i) for i in range(6, -1, -1)]
         logs_by_day = {
             row["date"]: float(row["total"] or 0)
@@ -145,7 +95,7 @@ class WorkspaceAnalyticsView(APIView):
         tasks_qs = (
             Task.objects.filter(organization_id=org_id)
             .filter(Q(assignee=request.user) | Q(subgoal__goal__owner=request.user))
-            .select_related("assignee")
+            .select_related("assignee", "project")
         )
         task_list = list(tasks_qs)
         total_tasks = len(task_list)
@@ -156,14 +106,8 @@ class WorkspaceAnalyticsView(APIView):
             "done": sum(1 for t in task_list if t.status == Task.STATUS_DONE),
         }
 
-        subtask_counts = defaultdict(lambda: [0, 0])
-        for t in task_list:
-            if t.parent_id:
-                subtask_counts[t.parent_id][0] += 1
-                if t.status == Task.STATUS_DONE:
-                    subtask_counts[t.parent_id][1] += 1
-
-        completion_summary = _compute_completion_metrics(task_list, subtask_counts, today)
+        subtask_counts = build_subtask_counts(task_list)
+        completion_summary = compute_completion_metrics(task_list, subtask_counts, now=now)
         total_estimated_hours = float(sum(t.duration_hours or 0 for t in task_list))
         total_logged_hours = float(visible_logs.aggregate(total=Sum("hours"))["total"] or 0)
         total_goals = Goal.objects.filter(organization_id=org_id).count()
@@ -187,6 +131,39 @@ class WorkspaceAnalyticsView(APIView):
                 }
             )
 
+        grouped_by_project = defaultdict(list)
+        for t in task_list:
+            grouped_by_project[t.project_id].append(t)
+
+        project_breakdown = []
+        for proj in Project.objects.filter(organization_id=org_id).order_by("key", "name"):
+            proj_tasks = grouped_by_project.get(proj.id, [])
+            pm = compute_completion_metrics(proj_tasks, subtask_counts, now=now)
+            project_breakdown.append(
+                {
+                    "project_id": proj.id,
+                    "project_key": proj.key,
+                    "project_name": proj.name,
+                    "total_tasks": pm["total_tasks"],
+                    "done_tasks": pm["done_tasks"],
+                    "open_tasks": pm["open_tasks"],
+                    "completeness_percent": pm["avg_completeness"],
+                    "completion_rate": pm["completion_rate"],
+                    "success_ratio": pm["success_ratio"],
+                    "good_count": pm["good_count"],
+                    "avg_count": pm["avg_count"],
+                    "low_count": pm["low_count"],
+                    "completed_on_time": pm["completed_on_time"],
+                    "completed_avg": pm["completed_avg"],
+                    "completed_late": pm["completed_late"],
+                    "overdue_grace": pm["overdue_grace"],
+                    "overdue_incomplete": pm["overdue_incomplete"],
+                    "evaluated_deadlined_tasks": pm["evaluated_deadlined_tasks"],
+                    "estimated_hours": float(sum(t.duration_hours or 0 for t in proj_tasks)),
+                    "story_points": sum(t.story_points or 0 for t in proj_tasks),
+                }
+            )
+
         grouped_by_assignee = defaultdict(list)
         assignee_names = {}
         for t in task_list:
@@ -196,7 +173,7 @@ class WorkspaceAnalyticsView(APIView):
 
         assignee_workload = []
         for assignee_id, user_tasks in grouped_by_assignee.items():
-            metrics = _compute_completion_metrics(user_tasks, subtask_counts, today)
+            metrics = compute_completion_metrics(user_tasks, subtask_counts, now=now)
             assignee_workload.append(
                 {
                     "assignee_id": assignee_id,
@@ -205,9 +182,15 @@ class WorkspaceAnalyticsView(APIView):
                     "done_tasks": metrics["done_tasks"],
                     "total_tasks": metrics["total_tasks"],
                     "completed_on_time": metrics["completed_on_time"],
+                    "completed_avg": metrics["completed_avg"],
                     "completed_late": metrics["completed_late"],
+                    "overdue_grace": metrics["overdue_grace"],
                     "overdue_tasks": metrics["overdue_incomplete"],
+                    "good_count": metrics["good_count"],
+                    "avg_count": metrics["avg_count"],
+                    "low_count": metrics["low_count"],
                     "completion_rate": metrics["completion_rate"],
+                    "success_ratio": metrics["success_ratio"],
                     "on_time_success_ratio": metrics["on_time_success_ratio"],
                     "avg_completeness": metrics["avg_completeness"],
                     "estimated_hours": float(sum(t.duration_hours or 0 for t in user_tasks)),
@@ -226,6 +209,7 @@ class WorkspaceAnalyticsView(APIView):
                 "total_estimated_hours": total_estimated_hours,
                 "total_logged_hours": total_logged_hours,
                 "sprint_velocity": sprint_velocity,
+                "project_breakdown": project_breakdown,
                 "assignee_workload": assignee_workload,
             }
         )

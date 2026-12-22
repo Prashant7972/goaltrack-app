@@ -15,10 +15,12 @@ const TYPE_STYLES = {
 };
 
 export const DEADLINE_BADGES = {
-  completed_on_time: { label: "On Time", bg: "#dcfce7", color: "#166534" },
-  completed_late: { label: "Late", bg: "#fef9c3", color: "#854d0e" },
+  completed_on_time: { label: "On Time · Good", bg: "#dcfce7", color: "#166534" },
+  completed_avg: { label: "≤2h Late · Avg", bg: "#fef9c3", color: "#854d0e" },
+  completed_late: { label: ">2h Late · Low", bg: "#fee2e2", color: "#dc2626" },
   completed: { label: "Completed", bg: "#dcfce7", color: "#166534" },
-  overdue: { label: "Overdue", bg: "#fee2e2", color: "#dc2626" },
+  overdue_grace: { label: "≤2h Overdue · Avg", bg: "#fef9c3", color: "#854d0e" },
+  overdue: { label: ">2h Overdue · Low", bg: "#fee2e2", color: "#dc2626" },
   in_progress: { label: "In Time", bg: "#eff6ff", color: "#1d4ed8" },
 };
 

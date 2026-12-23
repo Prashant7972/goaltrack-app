@@ -171,6 +171,60 @@ class ProjectAndSprintTests(APITestCase):
         self.assertEqual(proj0["goal_count"], 1)
         self.assertEqual(proj0["active_sprint_name"], "S0")
 
+    def test_sprint_list_avoids_n_plus_1(self):
+        goal = Goal.objects.create(organization=self.org, project=self.project, title="G1", owner=self.owner)
+        GoalMember.objects.create(goal=goal, user=self.owner)
+        subgoal = SubGoal.objects.create(organization=self.org, goal=goal, title="SG1", created_by=self.owner)
+
+        s_empty = Sprint.objects.create(organization=self.org, project=self.project, name="Empty Sprint")
+        s_mixed = Sprint.objects.create(organization=self.org, project=self.project, name="Mixed Sprint")
+        s_todo = Sprint.objects.create(organization=self.org, project=self.project, name="Todo Sprint")
+
+        # Mixed sprint: done (5 pts) + done (None pts) + todo (3 pts) -> 3 tasks, 2 done, 8 pts
+        Task.objects.create(
+            organization=self.org, project=self.project, sprint=s_mixed, subgoal=subgoal,
+            title="Done 5", status=Task.STATUS_DONE, story_points=5, assignee=self.owner, created_by=self.owner,
+        )
+        Task.objects.create(
+            organization=self.org, project=self.project, sprint=s_mixed, subgoal=subgoal,
+            title="Done None", status=Task.STATUS_DONE, story_points=None, assignee=self.owner, created_by=self.owner,
+        )
+        Task.objects.create(
+            organization=self.org, project=self.project, sprint=s_mixed, subgoal=subgoal,
+            title="Todo 3", status=Task.STATUS_TODO, story_points=3, assignee=self.owner, created_by=self.owner,
+        )
+
+        # Todo-only sprint: todo (2 pts) + todo (None pts) -> 2 tasks, 0 done, 2 pts
+        Task.objects.create(
+            organization=self.org, project=self.project, sprint=s_todo, subgoal=subgoal,
+            title="Todo 2", status=Task.STATUS_TODO, story_points=2, assignee=self.owner, created_by=self.owner,
+        )
+        Task.objects.create(
+            organization=self.org, project=self.project, sprint=s_todo, subgoal=subgoal,
+            title="Todo None", status=Task.STATUS_TODO, story_points=None, assignee=self.owner, created_by=self.owner,
+        )
+
+        with self.assertNumQueries(1):
+            resp = self.client.get(f"/api/v1/workspace/sprints/?organization={self.org.id}")
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(resp.data), 3)
+
+        by_id = {item["id"]: item for item in resp.data}
+
+        self.assertEqual(by_id[s_empty.id]["task_count"], 0)
+        self.assertEqual(by_id[s_empty.id]["completed_task_count"], 0)
+        self.assertEqual(by_id[s_empty.id]["total_story_points"], 0)
+        self.assertIsInstance(by_id[s_empty.id]["total_story_points"], int)
+
+        self.assertEqual(by_id[s_mixed.id]["task_count"], 3)
+        self.assertEqual(by_id[s_mixed.id]["completed_task_count"], 2)
+        self.assertEqual(by_id[s_mixed.id]["total_story_points"], 8)
+
+        self.assertEqual(by_id[s_todo.id]["task_count"], 2)
+        self.assertEqual(by_id[s_todo.id]["completed_task_count"], 0)
+        self.assertEqual(by_id[s_todo.id]["total_story_points"], 2)
+
 
 class SprintBroadcastTests(TransactionTestCase):
     async def test_sprint_complete_rolls_unfinished_tasks_and_broadcasts_board_update(self):

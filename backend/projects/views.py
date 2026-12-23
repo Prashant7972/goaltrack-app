@@ -1,7 +1,8 @@
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.db import IntegrityError, transaction
-from django.db.models import Prefetch, Q , Count
+from django.db.models import Count, Prefetch, Q, Sum
+from django.db.models.functions import Coalesce
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -71,7 +72,11 @@ class SprintViewSet(OrgScopedViewSet):
         project_id = self.request.query_params.get("project")
         if project_id:
             qs = qs.filter(project_id=parse_positive_int(project_id, "project"))
-        return qs
+        return qs.annotate(
+            _task_count=Count("tasks"),
+            _completed_task_count=Count("tasks", filter=Q(tasks__status=Task.STATUS_DONE)),
+            _total_story_points=Coalesce(Sum("tasks__story_points"), 0),
+        )
 
     def perform_create(self, serializer):
         self._require_sprint_manager(serializer.validated_data["project"])

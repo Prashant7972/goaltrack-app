@@ -89,10 +89,16 @@ class SprintSerializer(serializers.ModelSerializer):
         return attrs
 
     def get_task_count(self, obj):
+        if hasattr(obj, "_task_count"):
+            return obj._task_count
         return obj.tasks.count()
 
     def get_completed_task_count(self, obj):
-        return obj.tasks.filter(status="done").count()
+        if hasattr(obj, "_completed_task_count"):
+            return obj._completed_task_count
+        return obj.tasks.filter(status=Task.STATUS_DONE).count()
 
     def get_total_story_points(self, obj):
+        if hasattr(obj, "_total_story_points"):
+            return int(obj._total_story_points or 0)
         return int(obj.tasks.aggregate(total=Sum("story_points"))["total"] or 0)

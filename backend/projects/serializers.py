@@ -53,12 +53,15 @@ class ProjectSerializer(serializers.ModelSerializer):
         return data
 
     def get_goal_count(self, obj):
+        if hasattr(obj, "_goal_count"):
+            return obj._goal_count
         return obj.goals.count()
 
     def get_active_sprint_name(self, obj):
+        if hasattr(obj, "_active_sprints"):
+            return obj._active_sprints[0].name if obj._active_sprints else None
         sprint = obj.sprints.filter(status=Sprint.STATUS_ACTIVE).first()
         return sprint.name if sprint else None
-
 
 class SprintSerializer(serializers.ModelSerializer):
     project_name = serializers.CharField(source="project.name", read_only=True)

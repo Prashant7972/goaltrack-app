@@ -142,6 +142,35 @@ class ProjectAndSprintTests(APITestCase):
         self.assertEqual(b_data["completeness_percent"], 0.0)
         self.assertIsNone(b_data["success_ratio"])
 
+    def test_project_list_avoids_n_plus_1(self):
+        # 1. Arrange: create 5 more projects (6 total), each with a lead, goal, and active sprint
+        for i in range(5):
+            p = Project.objects.create(
+                organization=self.org,
+                name=f"Proj {i}",
+                key=f"PRJ{i}",
+                lead=self.owner,
+            )
+            Goal.objects.create(organization=self.org, project=p, title=f"G{i}", owner=self.owner)
+            Sprint.objects.create(
+                organization=self.org,
+                project=p,
+                name=f"S{i}",
+                status=Sprint.STATUS_ACTIVE,
+            )
+
+        # 2. Act & Assert: 1 main query + 1 tasks prefetch + 1 sprints prefetch = 3 total
+        with self.assertNumQueries(3):
+            resp = self.client.get(f"/api/v1/workspace/projects/?organization={self.org.id}")
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(resp.data), 6)
+
+        proj0 = next(item for item in resp.data if item["key"] == "PRJ0")
+        self.assertEqual(proj0["lead_name"], "Proj Owner")
+        self.assertEqual(proj0["goal_count"], 1)
+        self.assertEqual(proj0["active_sprint_name"], "S0")
+
 
 class SprintBroadcastTests(TransactionTestCase):
     async def test_sprint_complete_rolls_unfinished_tasks_and_broadcasts_board_update(self):

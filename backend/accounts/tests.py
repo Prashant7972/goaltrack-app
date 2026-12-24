@@ -4,12 +4,19 @@ from unittest.mock import patch
 
 from django.core import mail
 from django.core.cache import cache
+from django.db.models import ProtectedError
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
 
 from accounts.models import User
+from chat.models import ChatGroup, Message
+from goals.models import Goal, SubGoal
+from organizations.models import Membership, Organization
+from projects.models import Project
+from tasks.models import Task, TaskActivity, TaskComment
+from tracking.models import CalendarEvent, TimeLog
 
 
 @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
@@ -288,3 +295,79 @@ class AuthAndSecurityTests(APITestCase):
 
         non_dict = self.client.post("/api/v1/auth/token/refresh/", ["not", "a", "dict"], format="json")
         self.assertEqual(non_dict.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_delete_user_blocked_for_all_protected_work_and_audit_fks(self):
+        owner = User.objects.create_user(
+            email="protowner@example.com", password="StrongPassword123!", full_name="Owner", is_verified=True
+        )
+        org = Organization.objects.create(name="Protect Org", created_by=owner)
+        project = Project.objects.create(organization=org, name="Core", key="CORE", lead=owner)
+        goal = Goal.objects.create(organization=org, project=project, owner=owner, title="Base Goal")
+        subgoal = SubGoal.objects.create(organization=org, goal=goal, created_by=owner, title="Base SubGoal")
+        task = Task.objects.create(
+            organization=org, project=project, subgoal=subgoal, assignee=owner, created_by=owner, title="Base Task"
+        )
+
+        cases = [
+            ("goals.Goal.owner", lambda u: Goal.objects.create(organization=org, project=project, owner=u, title="U Goal")),
+            ("goals.SubGoal.created_by", lambda u: SubGoal.objects.create(organization=org, goal=goal, created_by=u, title="U SubGoal")),
+            ("tasks.Task.assignee", lambda u: Task.objects.create(organization=org, project=project, subgoal=subgoal, assignee=u, created_by=owner, title="U Assigned")),
+            ("tasks.Task.created_by", lambda u: Task.objects.create(organization=org, project=project, subgoal=subgoal, assignee=owner, created_by=u, title="U Created")),
+            ("tasks.TaskComment.author", lambda u: TaskComment.objects.create(task=task, author=u, content="Audit comment")),
+            ("tasks.TaskActivity.actor", lambda u: TaskActivity.objects.create(task=task, actor=u, description="Audit event")),
+            ("chat.ChatGroup.created_by", lambda u: ChatGroup.objects.create(organization=org, name="prot-group", created_by=u)),
+            ("chat.Message.sender", lambda u: Message.objects.create(organization=org, sender=u, content="Audit msg")),
+            ("tracking.CalendarEvent.created_by", lambda u: CalendarEvent.objects.create(organization=org, created_by=u, title="Event", event_date=timezone.localdate())),
+            ("tracking.TimeLog.user", lambda u: TimeLog.objects.create(organization=org, user=u, hours="1.50", date=timezone.localdate())),
+        ]
+
+        for idx, (label, factory) in enumerate(cases):
+            with self.subTest(fk=label):
+                target = User.objects.create_user(
+                    email=f"prot{idx}@example.com", password="StrongPassword123!", full_name=f"Prot {idx}", is_verified=True
+                )
+                record = factory(target)
+                with self.assertRaises(ProtectedError):
+                    target.delete()
+                self.assertTrue(record.__class__.objects.filter(pk=record.pk).exists())
+                self.assertTrue(User.objects.filter(pk=target.pk).exists())
+
+    def test_delete_user_with_only_membership_succeeds(self):
+        owner = User.objects.create_user(
+            email="memowner@example.com", password="StrongPassword123!", full_name="Owner", is_verified=True
+        )
+        org = Organization.objects.create(name="Member Only Org", created_by=owner)
+        member_only = User.objects.create_user(
+            email="memonly@example.com", password="StrongPassword123!", full_name="Member Only", is_verified=True
+        )
+        membership = Membership.objects.create(user=member_only, organization=org, role=Membership.ROLE_MEMBER)
+        member_id = member_only.pk
+
+        member_only.delete()
+        self.assertFalse(User.objects.filter(pk=member_id).exists())
+        self.assertFalse(Membership.objects.filter(pk=membership.pk).exists())
+
+    def test_inactive_user_blocked_with_existing_jwt(self):
+        user = User.objects.create_user(
+            email="inactivejwt@example.com", password="StrongPassword123!", full_name="Inactive JWT", is_verified=True
+        )
+        login_resp = self.client.post(
+            "/api/v1/auth/login/",
+            {"email": "inactivejwt@example.com", "password": "StrongPassword123!"},
+            format="json",
+        )
+        self.assertEqual(login_resp.status_code, status.HTTP_200_OK)
+        access = login_resp.data["tokens"]["access"]
+        refresh = login_resp.data["tokens"]["refresh"]
+
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+        self.assertEqual(self.client.get("/api/v1/auth/me/").status_code, status.HTTP_200_OK)
+
+        user.is_active = False
+        user.save(update_fields=["is_active"])
+
+        blocked = self.client.get("/api/v1/auth/me/")
+        self.assertIn(blocked.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+
+        refresh_blocked = self.client.post("/api/v1/auth/token/refresh/", {"refresh": refresh}, format="json")
+        self.assertIn(refresh_blocked.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))

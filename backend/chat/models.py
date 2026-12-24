@@ -7,7 +7,7 @@ from organizations.models import Organization
 class ChatGroup(models.Model):
     organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="chat_groups")
     name = models.CharField(max_length=120)
-    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="created_chat_groups")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="created_chat_groups")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -23,7 +23,7 @@ class Message(models.Model):
 
     organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="messages")
     group = models.ForeignKey(ChatGroup, on_delete=models.CASCADE, null=True, blank=True, related_name="messages")
-    sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="sent_messages")
+    sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="sent_messages")
     content = models.TextField()
     created_at = models.DateTimeField(auto_now_add=True)
 

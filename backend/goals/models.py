@@ -13,7 +13,7 @@ class Goal(models.Model):
 
     organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="goals")
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="goals")
-    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="owned_goals")
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="owned_goals")
     title = models.CharField(max_length=200)
     description = models.TextField(blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="planned")
@@ -47,7 +47,7 @@ class SubGoal(models.Model):
 
     organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="subgoals")
     goal = models.ForeignKey(Goal, on_delete=models.CASCADE, related_name="subgoals")
-    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="created_subgoals")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="created_subgoals")
     title = models.CharField(max_length=200)
     description = models.TextField(blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="planned")
